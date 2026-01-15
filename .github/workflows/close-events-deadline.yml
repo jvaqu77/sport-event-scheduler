@@ -1,0 +1,63 @@
+name: Close Events (Deadline Reached)
+
+on:
+  schedule:
+    # Toutes les 15 minutes
+    - cron: '*/15 * * * *'
+  
+  # Test manuel
+  workflow_dispatch:
+
+jobs:
+  close-events:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: 🔒 Vérifier et clôturer événements (deadline passée)
+        run: |
+          echo "🚀 Vérification des deadlines..."
+          echo "📅 Date/Heure UTC: $(date -u)"
+          echo "📅 Date/Heure Paris: $(TZ='Europe/Paris' date)"
+          
+          RESPONSE=$(curl -s -L -w "\n%{http_code}" -X GET \
+            "${{ secrets.VERCEL_URL }}/api/cron/close-events-deadline" \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            -H "Content-Type: application/json")
+          
+          HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
+          BODY=$(echo "$RESPONSE" | sed '$d')
+          
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+          echo "📡 Status HTTP: $HTTP_CODE"
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+          
+          if command -v jq &> /dev/null; then
+            echo "📦 Réponse:"
+            echo "$BODY" | jq '.'
+          else
+            echo "$BODY"
+          fi
+          
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+          
+          if [ "$HTTP_CODE" -eq "200" ]; then
+            CLOSED=$(echo "$BODY" | jq -r '.closed // 0')
+            ADMIN_EMAILS=$(echo "$BODY" | jq -r '.totalAdminEmails // 0')
+            PLAYER_EMAILS=$(echo "$BODY" | jq -r '.totalPlayerEmails // 0')
+            
+            echo "✅ Succès"
+            echo "📊 Événements clôturés: $CLOSED"
+            echo "📧 Emails admin: $ADMIN_EMAILS"
+            echo "📧 Emails joueurs: $PLAYER_EMAILS"
+            
+            if [ "$CLOSED" -gt "0" ]; then
+              echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+              echo "🎉 $CLOSED événement(s) clôturé(s) automatiquement !"
+              echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+            fi
+            
+            exit 0
+          else
+            echo "❌ Erreur HTTP $HTTP_CODE"
+            exit 1
+          fi
