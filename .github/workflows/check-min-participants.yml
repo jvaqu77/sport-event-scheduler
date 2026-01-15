@@ -1,53 +1,28 @@
 name: Check Minimum Participants
 
 on:
-  # Vérifier toutes les 10 minutes
   schedule:
-    - cron: '*/10 * * * *'
-  
-  # Test manuel
+    - cron: '*/10 * * * *'  # Toutes les 10 minutes
   workflow_dispatch:
 
 jobs:
   check-min:
     runs-on: ubuntu-latest
-    
     steps:
-      - name: 🔍 Vérifier seuil minimum participants
+      - name: 🔍 Vérifier seuil minimum
         run: |
-          echo "🚀 Vérification du seuil minimum..."
+          echo "🚀 Vérification..."
           
           RESPONSE=$(curl -s -w "\n%{http_code}" -X GET \
             "${{ secrets.VERCEL_URL }}/api/cron/check-min-participants" \
-            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
-            -H "Content-Type: application/json")
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}")
           
           HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
           BODY=$(echo "$RESPONSE" | head -n-1)
           
-          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-          echo "📡 Status HTTP: $HTTP_CODE"
-          echo "📦 Réponse:"
-          echo "$BODY" | jq '.' 2>/dev/null || echo "$BODY"
-          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+          echo "Status: $HTTP_CODE"
+          echo "$BODY" | jq '.'
           
           if [ "$HTTP_CODE" != "200" ]; then
-            echo "❌ Erreur lors de la vérification"
             exit 1
-          fi
-          
-          # Extraire les statistiques
-          CHECKED=$(echo "$BODY" | jq -r '.checked' 2>/dev/null || echo "0")
-          MIN_REACHED=$(echo "$BODY" | jq -r '.minReached' 2>/dev/null || echo "0")
-          EMAILS_SENT=$(echo "$BODY" | jq -r '.emailsSent' 2>/dev/null || echo "0")
-          
-          echo "📊 Résultats:"
-          echo "   - Événements vérifiés: $CHECKED"
-          echo "   - Seuils atteints: $MIN_REACHED"
-          echo "   - Emails envoyés: $EMAILS_SENT"
-          
-          if [ "$EMAILS_SENT" -gt "0" ]; then
-            echo "✅ 🎉 $EMAILS_SENT email(s) admin envoyé(s) !"
-          else
-            echo "ℹ️  Aucun seuil atteint pour le moment"
           fi
