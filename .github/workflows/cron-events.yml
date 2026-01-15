@@ -1,0 +1,120 @@
+name: Sport Events Automation
+
+on:
+  schedule:
+    # Mercredis à 10h UTC (12h Paris hiver)
+    - cron: '0 10 * * 3'
+    
+    # Tous les jours à 7h UTC (9h Paris hiver)
+    - cron: '0 7 * * *'
+    
+    # Tous les jours à 13h UTC (15h Paris hiver)
+    - cron: '0 13 * * *'
+  
+  # Pour tester manuellement
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'Action à exécuter'
+        required: true
+        type: choice
+        options:
+          - all
+          - create-event
+          - check-reminders
+          - check-closing
+
+jobs:
+  run-cron:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Déterminer l'action à exécuter
+        id: determine-action
+        run: |
+          HOUR=$(date -u +%H)
+          DAY=$(date -u +%u)
+          
+          echo "⏰ Heure UTC: $HOUR, Jour: $DAY"
+          
+          # Si déclenchement manuel
+          if [ "${{ github.event.inputs.action }}" != "" ]; then
+            echo "action=${{ github.event.inputs.action }}" >> $GITHUB_OUTPUT
+          # Mercredi 10h = créer événement
+          elif [ "$DAY" == "3" ] && [ "$HOUR" == "10" ]; then
+            echo "action=create-event" >> $GITHUB_OUTPUT
+          # Tous les jours 7h = rappels
+          elif [ "$HOUR" == "7" ]; then
+            echo "action=check-reminders" >> $GITHUB_OUTPUT
+          # Tous les jours 13h = clôtures
+          elif [ "$HOUR" == "13" ]; then
+            echo "action=check-closing" >> $GITHUB_OUTPUT
+          else
+            echo "action=none" >> $GITHUB_OUTPUT
+          fi
+      
+      - name: 📅 Créer événement J-7
+        if: steps.determine-action.outputs.action == 'create-event' || steps.determine-action.outputs.action == 'all'
+        run: |
+          echo "Création d'un nouvel événement..."
+          
+          RESPONSE=$(curl -s -w "\n%{http_code}" -X POST "${{ secrets.VERCEL_URL }}/api/cron/create-event" \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            -H "Content-Type: application/json")
+          
+          HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
+          BODY=$(echo "$RESPONSE" | head -n-1)
+          
+          echo "Status: $HTTP_CODE"
+          echo "Response: $BODY"
+          
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "❌ Erreur lors de la création"
+            exit 1
+          fi
+          
+          echo "✅ Événement créé avec succès"
+      
+      - name: 📧 Vérifier et envoyer rappels
+        if: steps.determine-action.outputs.action == 'check-reminders' || steps.determine-action.outputs.action == 'all'
+        run: |
+          echo "Vérification des rappels..."
+          
+          RESPONSE=$(curl -s -w "\n%{http_code}" -X POST "${{ secrets.VERCEL_URL }}/api/cron/check-reminders" \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            -H "Content-Type: application/json")
+          
+          HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
+          BODY=$(echo "$RESPONSE" | head -n-1)
+          
+          echo "Status: $HTTP_CODE"
+          echo "Response: $BODY"
+          
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "❌ Erreur lors des rappels"
+            exit 1
+          fi
+          
+          echo "✅ Rappels vérifiés"
+      
+      - name: 🔒 Vérifier et clôturer événements
+        if: steps.determine-action.outputs.action == 'check-closing' || steps.determine-action.outputs.action == 'all'
+        run: |
+          echo "Vérification des clôtures..."
+          
+          RESPONSE=$(curl -s -w "\n%{http_code}" -X POST "${{ secrets.VERCEL_URL }}/api/cron/check-closing" \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            -H "Content-Type: application/json")
+          
+          HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
+          BODY=$(echo "$RESPONSE" | head -n-1)
+          
+          echo "Status: $HTTP_CODE"
+          echo "Response: $BODY"
+          
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "❌ Erreur lors de la clôture"
+            exit 1
+          fi
+          
+          echo "✅ Clôtures vérifiées"
