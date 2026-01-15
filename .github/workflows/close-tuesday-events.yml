@@ -1,0 +1,64 @@
+name: Close Tuesday Events (15h)
+
+on:
+  schedule:
+    # Hiver : 14h UTC = 15h Paris
+    - cron: '0 14 * * 2'
+    # Été : 13h UTC = 15h Paris (décommenter en été)
+    # - cron: '0 13 * * 2'
+  
+  workflow_dispatch:
+
+jobs:
+  close-tuesday-events:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: 🕐 Vérifier l'heure locale Paris
+        run: |
+          # Heure actuelle en France
+          PARIS_TIME=$(TZ='Europe/Paris' date '+%H:%M')
+          PARIS_HOUR=$(TZ='Europe/Paris' date '+%H')
+          
+          echo "🕐 Heure Paris actuelle: $PARIS_TIME"
+          echo "📅 Jour de la semaine: $(date '+%A')"
+          
+          # Vérifier si on est mardi et proche de 15h
+          if [ "$PARIS_HOUR" -lt "14" ] || [ "$PARIS_HOUR" -gt "16" ]; then
+            echo "⚠️ Exécution hors horaire (attendu: 15h Paris)"
+            echo "ℹ️ Vérifiez le fuseau horaire du cron"
+          fi
+      
+      - name: 🔒 Clôture événements mardi 15h
+        run: |
+          echo "🚀 Démarrage clôture mardi 15h..."
+          
+          RESPONSE=$(curl -s -L -w "\n%{http_code}" -X GET \
+            "${{ secrets.VERCEL_URL }}/api/cron/close-tuesday-events" \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}")
+          
+          HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
+          BODY=$(echo "$RESPONSE" | sed '$d')
+          
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+          echo "📡 Status: $HTTP_CODE"
+          echo "$BODY" | jq '.' || echo "$BODY"
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+          
+          if [ "$HTTP_CODE" -eq "200" ]; then
+            CLOSED=$(echo "$BODY" | jq -r '.closed // 0')
+            ADMIN_EMAILS=$(echo "$BODY" | jq -r '.totalAdminEmails // 0')
+            PLAYER_EMAILS=$(echo "$BODY" | jq -r '.totalPlayerEmails // 0')
+            
+            echo "✅ Succès"
+            echo "📊 Clôturés: $CLOSED"
+            echo "📧 Admin: $ADMIN_EMAILS | Joueurs: $PLAYER_EMAILS"
+            
+            if [ "$CLOSED" -gt "0" ]; then
+              echo "🎉 $CLOSED événement(s) traité(s)"
+            fi
+            exit 0
+          else
+            echo "❌ Erreur $HTTP_CODE"
+            exit 1
+          fi
