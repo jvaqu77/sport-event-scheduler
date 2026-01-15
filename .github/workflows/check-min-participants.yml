@@ -2,27 +2,63 @@ name: Check Minimum Participants
 
 on:
   schedule:
-    - cron: '*/10 * * * *'  # Toutes les 10 minutes
+    - cron: '*/10 * * * *'
   workflow_dispatch:
 
 jobs:
   check-min:
     runs-on: ubuntu-latest
+    
     steps:
       - name: 🔍 Vérifier seuil minimum
         run: |
-          echo "🚀 Vérification..."
+          echo "🚀 Vérification du seuil minimum..."
+          echo "📍 URL: ${{ secrets.VERCEL_URL }}"
           
-          RESPONSE=$(curl -s -w "\n%{http_code}" -X GET \
+          # Appel avec curl (suit les redirections automatiquement)
+          RESPONSE=$(curl -s -L -w "\n%{http_code}" -X GET \
             "${{ secrets.VERCEL_URL }}/api/cron/check-min-participants" \
-            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}")
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            -H "Content-Type: application/json")
           
+          # Extraire le code HTTP
           HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
-          BODY=$(echo "$RESPONSE" | head -n-1)
+          BODY=$(echo "$RESPONSE" | sed '$d')
           
-          echo "Status: $HTTP_CODE"
-          echo "$BODY" | jq '.'
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+          echo "📡 Status HTTP: $HTTP_CODE"
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
           
-          if [ "$HTTP_CODE" != "200" ]; then
+          # Afficher le corps de la réponse (avec ou sans jq)
+          if command -v jq &> /dev/null; then
+            echo "📦 Réponse (formatée):"
+            echo "$BODY" | jq '.'
+          else
+            echo "📦 Réponse (brute):"
+            echo "$BODY"
+          fi
+          
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+          
+          # Vérifier le statut
+          if [ "$HTTP_CODE" -eq "200" ]; then
+            echo "✅ Succès"
+            
+            # Extraire les stats (avec ou sans jq)
+            if command -v jq &> /dev/null; then
+              CHECKED=$(echo "$BODY" | jq -r '.checked // 0')
+              EMAILS=$(echo "$BODY" | jq -r '.emailsSent // 0')
+              
+              echo "📊 Événements vérifiés: $CHECKED"
+              echo "📧 Emails envoyés: $EMAILS"
+              
+              if [ "$EMAILS" -gt "0" ]; then
+                echo "🎉 $EMAILS email(s) admin envoyé(s) !"
+              fi
+            fi
+            
+            exit 0
+          else
+            echo "❌ Erreur HTTP $HTTP_CODE"
             exit 1
           fi
