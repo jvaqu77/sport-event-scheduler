@@ -1,63 +1,94 @@
-name: Close Events (Deadline Reached)
+# .github/workflows/close-events-deadline.yml
+
+name: Fermer inscriptions (deadlines)
 
 on:
+  workflow_dispatch:  # ✅ Garde la possibilité de déclencher manuellement
   schedule:
-    # Toutes les 15 minutes
-    - cron: '*/15 * * * *'
-  
-  # Test manuel
-  workflow_dispatch:
+    - cron: '*/15 * * * *'  # ✅ Toutes les 15 minutes
 
 jobs:
-  close-events:
+  check-deadlines:
     runs-on: ubuntu-latest
     
     steps:
-      - name: 🔒 Vérifier et clôturer événements (deadline passée)
+      - name: 🚀 Vérification des deadlines
+        run: echo "🚀 Vérification des deadlines..."
+
+      - name: 📅 Afficher date/heure
         run: |
-          echo "🚀 Vérification des deadlines..."
           echo "📅 Date/Heure UTC: $(date -u)"
           echo "📅 Date/Heure Paris: $(TZ='Europe/Paris' date)"
-          
-          RESPONSE=$(curl -s -L -w "\n%{http_code}" -X GET \
-            "${{ secrets.VERCEL_URL }}/api/cron/close-events-deadline" \
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+
+      - name: 📡 Appel API
+        id: api_call
+        run: |
+          response=$(curl -s -w "\n%{http_code}" \
             -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
-            -H "Content-Type: application/json")
+            "${{ secrets.CRON_SECRET_URL }}")
           
-          HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
-          BODY=$(echo "$RESPONSE" | sed '$d')
+          http_code=$(echo "$response" | tail -n1)
+          body=$(echo "$response" | sed '$d')
           
+          echo "status=$http_code" >> $GITHUB_OUTPUT
+          echo "body<<EOF" >> $GITHUB_OUTPUT
+          echo "$body" >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
+          
+          echo "📡 Status HTTP: $http_code"
           echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-          echo "📡 Status HTTP: $HTTP_CODE"
+          echo "📦 Réponse:"
+          echo "$body" | jq '.'
+
+      - name: 📊 Analyse résultats
+        run: |
           echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-          
-          if command -v jq &> /dev/null; then
-            echo "📦 Réponse:"
-            echo "$BODY" | jq '.'
-          else
-            echo "$BODY"
-          fi
-          
-          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-          
-          if [ "$HTTP_CODE" -eq "200" ]; then
-            CLOSED=$(echo "$BODY" | jq -r '.closed // 0')
-            ADMIN_EMAILS=$(echo "$BODY" | jq -r '.totalAdminEmails // 0')
-            PLAYER_EMAILS=$(echo "$BODY" | jq -r '.totalPlayerEmails // 0')
-            
+          if [ "${{ steps.api_call.outputs.status }}" = "200" ]; then
             echo "✅ Succès"
-            echo "📊 Événements clôturés: $CLOSED"
-            echo "📧 Emails admin: $ADMIN_EMAILS"
-            echo "📧 Emails joueurs: $PLAYER_EMAILS"
+            closed=$(echo '${{ steps.api_call.outputs.body }}' | jq -r '.closed')
+            admin_emails=$(echo '${{ steps.api_call.outputs.body }}' | jq -r '.totalAdminEmails')
+            player_emails=$(echo '${{ steps.api_call.outputs.body }}' | jq -r '.totalPlayerEmails')
             
-            if [ "$CLOSED" -gt "0" ]; then
-              echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-              echo "🎉 $CLOSED événement(s) clôturé(s) automatiquement !"
-              echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+            echo "📊 Événements clôturés: $closed"
+            echo "📧 Emails admin: $admin_emails"
+            echo "📧 Emails joueurs: $player_emails"
+            echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+            
+            if [ "$closed" -gt "0" ]; then
+              echo "🎉 $closed événement(s) clôturé(s) automatiquement !"
+            else
+              echo "ℹ️ Aucun événement à clôturer pour le moment"
             fi
-            
-            exit 0
           else
-            echo "❌ Erreur HTTP $HTTP_CODE"
+            echo "❌ Erreur HTTP: ${{ steps.api_call.outputs.status }}"
             exit 1
+          fi
+
+      - name: 📋 Créer résumé détaillé
+        if: always()
+        run: |
+          echo "## 📊 Fermeture automatique des inscriptions" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "🕐 **Exécution:** $(TZ='Europe/Paris' date '+%d/%m/%Y à %H:%M:%S')" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          
+          if [ "${{ steps.api_call.outputs.status }}" = "200" ]; then
+            closed=$(echo '${{ steps.api_call.outputs.body }}' | jq -r '.closed')
+            echo "### ✅ Statut: Succès" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "- **Événements clôturés:** $closed" >> $GITHUB_STEP_SUMMARY
+            echo "- **Emails admin:** $(echo '${{ steps.api_call.outputs.body }}' | jq -r '.totalAdminEmails')" >> $GITHUB_STEP_SUMMARY
+            echo "- **Emails joueurs:** $(echo '${{ steps.api_call.outputs.body }}' | jq -r '.totalPlayerEmails')" >> $GITHUB_STEP_SUMMARY
+            
+            if [ "$closed" -gt "0" ]; then
+              echo "" >> $GITHUB_STEP_SUMMARY
+              echo "### 📋 Détails des événements clôturés" >> $GITHUB_STEP_SUMMARY
+              echo "" >> $GITHUB_STEP_SUMMARY
+              echo '${{ steps.api_call.outputs.body }}' | jq -r '.details[] | "- **\(.eventTitle)** - \(.totalPlayers) joueurs - \(.formatDescription)"' >> $GITHUB_STEP_SUMMARY
+            fi
+          else
+            echo "### ❌ Statut: Échec" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "Code HTTP: ${{ steps.api_call.outputs.status }}" >> $GITHUB_STEP_SUMMARY
           fi
