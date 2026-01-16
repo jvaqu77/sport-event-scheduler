@@ -24,9 +24,10 @@ jobs:
       - name: 📡 Appel API
         id: api_call
         run: |
-          response=$(curl -s -w "\n%{http_code}" \
+          # Utilise VERCEL_URL et ajoute -L pour suivre les redirections
+          response=$(curl -s -L -w "\n%{http_code}" \
             -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
-            "${{ secrets.CRON_SECRET_URL }}")
+            "${{ secrets.VERCEL_URL }}/api/cron/check-event-deadlines")
           
           http_code=$(echo "$response" | tail -n1)
           body=$(echo "$response" | sed '$d')
@@ -38,27 +39,40 @@ jobs:
           
           echo "📡 Status HTTP: $http_code"
           echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-          echo "📦 Réponse:"
-          echo "$body" | jq '.'
+          
+          # Affiche la réponse formatée si jq est dispo, sinon brute
+          if command -v jq &> /dev/null; then
+            echo "📦 Réponse:"
+            echo "$body" | jq '.'
+          else
+            echo "📦 Réponse (brute):"
+            echo "$body"
+          fi
 
       - name: 📊 Analyse résultats
         run: |
           echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
           if [ "${{ steps.api_call.outputs.status }}" = "200" ]; then
             echo "✅ Succès"
-            closed=$(echo '${{ steps.api_call.outputs.body }}' | jq -r '.closed')
-            admin_emails=$(echo '${{ steps.api_call.outputs.body }}' | jq -r '.totalAdminEmails')
-            player_emails=$(echo '${{ steps.api_call.outputs.body }}' | jq -r '.totalPlayerEmails')
             
-            echo "📊 Événements clôturés: $closed"
-            echo "📧 Emails admin: $admin_emails"
-            echo "📧 Emails joueurs: $player_emails"
-            echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-            
-            if [ "$closed" -gt "0" ]; then
-              echo "🎉 $closed événement(s) clôturé(s) automatiquement !"
+            # Utilise jq pour extraire les valeurs (si jq dispo)
+            if command -v jq &> /dev/null; then
+              closed=$(echo '${{ steps.api_call.outputs.body }}' | jq -r '.closed // 0')
+              admin_emails=$(echo '${{ steps.api_call.outputs.body }}' | jq -r '.totalAdminEmails // 0')
+              player_emails=$(echo '${{ steps.api_call.outputs.body }}' | jq -r '.totalPlayerEmails // 0')
+              
+              echo "📊 Événements clôturés: $closed"
+              echo "📧 Emails admin: $admin_emails"
+              echo "📧 Emails joueurs: $player_emails"
+              echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+              
+              if [ "$closed" -gt "0" ]; then
+                echo "🎉 $closed événement(s) clôturé(s) automatiquement !"
+              else
+                echo "ℹ️ Aucun événement à clôturer pour le moment"
+              fi
             else
-              echo "ℹ️ Aucun événement à clôturer pour le moment"
+              echo "⚠️ jq non disponible, impossible d'analyser le JSON détaillé"
             fi
           else
             echo "❌ Erreur HTTP: ${{ steps.api_call.outputs.status }}"
@@ -74,18 +88,23 @@ jobs:
           echo "" >> $GITHUB_STEP_SUMMARY
           
           if [ "${{ steps.api_call.outputs.status }}" = "200" ]; then
-            closed=$(echo '${{ steps.api_call.outputs.body }}' | jq -r '.closed')
-            echo "### ✅ Statut: Succès" >> $GITHUB_STEP_SUMMARY
-            echo "" >> $GITHUB_STEP_SUMMARY
-            echo "- **Événements clôturés:** $closed" >> $GITHUB_STEP_SUMMARY
-            echo "- **Emails admin:** $(echo '${{ steps.api_call.outputs.body }}' | jq -r '.totalAdminEmails')" >> $GITHUB_STEP_SUMMARY
-            echo "- **Emails joueurs:** $(echo '${{ steps.api_call.outputs.body }}' | jq -r '.totalPlayerEmails')" >> $GITHUB_STEP_SUMMARY
-            
-            if [ "$closed" -gt "0" ]; then
+            if command -v jq &> /dev/null; then
+              closed=$(echo '${{ steps.api_call.outputs.body }}' | jq -r '.closed // 0')
+              echo "### ✅ Statut: Succès" >> $GITHUB_STEP_SUMMARY
               echo "" >> $GITHUB_STEP_SUMMARY
-              echo "### 📋 Détails des événements clôturés" >> $GITHUB_STEP_SUMMARY
-              echo "" >> $GITHUB_STEP_SUMMARY
-              echo '${{ steps.api_call.outputs.body }}' | jq -r '.details[] | "- **\(.eventTitle)** - \(.totalPlayers) joueurs - \(.formatDescription)"' >> $GITHUB_STEP_SUMMARY
+              echo "- **Événements clôturés:** $closed" >> $GITHUB_STEP_SUMMARY
+              echo "- **Emails admin:** $(echo '${{ steps.api_call.outputs.body }}' | jq -r '.totalAdminEmails // 0')" >> $GITHUB_STEP_SUMMARY
+              echo "- **Emails joueurs:** $(echo '${{ steps.api_call.outputs.body }}' | jq -r '.totalPlayerEmails // 0')" >> $GITHUB_STEP_SUMMARY
+              
+              if [ "$closed" -gt "0" ]; then
+                echo "" >> $GITHUB_STEP_SUMMARY
+                echo "### 📋 Détails des événements clôturés" >> $GITHUB_STEP_SUMMARY
+                echo "" >> $GITHUB_STEP_SUMMARY
+                # Tente d'afficher les détails si le tableau existe
+                echo '${{ steps.api_call.outputs.body }}' | jq -r '.details[]? | "- **\(.eventTitle)** - \(.totalPlayers) joueurs - \(.formatDescription)"' >> $GITHUB_STEP_SUMMARY
+              fi
+            else
+              echo "### ✅ Statut: Succès (détails non disponibles)" >> $GITHUB_STEP_SUMMARY
             fi
           else
             echo "### ❌ Statut: Échec" >> $GITHUB_STEP_SUMMARY
