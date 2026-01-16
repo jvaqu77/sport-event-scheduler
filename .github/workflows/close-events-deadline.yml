@@ -5,7 +5,7 @@ name: Fermer inscriptions (deadlines)
 on:
   workflow_dispatch:  # ✅ Garde la possibilité de déclencher manuellement
   schedule:
-    - cron: '*/15 * * * *'  # ✅ Toutes les 15 minutes
+    - cron: '*/30 * * * *'  # ✅ Toutes les 30 minutes
 
 jobs:
   check-deadlines:
