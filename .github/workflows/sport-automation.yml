@@ -4,44 +4,80 @@ name: Sport Events Automation
 
 on:
   schedule:
-    # Mercredis à 10h UTC - Créer événement
-    - cron: '0 10 * * 3'
+    # Jeudi à 14h UTC (15h Paris hiver, 16h Paris été) - CRÉER + PUBLIER
+    - cron: '0 14 * * 4'
     
-    # Tous les jours à 7h UTC - Rappels J-1/J-2
+    # Tous les jours à 7h UTC - RAPPELS J-1/J-2
     - cron: '0 7 * * *'
   
   workflow_dispatch:
+    inputs:
+      action:
+        description: 'Action à exécuter'
+        required: false
+        type: choice
+        options:
+          - all
+          - create-event
+          - send-reminders
 
 jobs:
-  create-event:
+  create-and-publish-event:
     runs-on: ubuntu-latest
+    if: github.event.schedule == '0 14 * * 4' || github.event.inputs.action == 'create-event' || github.event.inputs.action == 'all'
+    
     steps:
-      - name: 📅 Créer événement hebdomadaire
+      - name: 📅 Créer et publier événement Futsal
         run: |
-          echo "🚀 Création événement..."
+          echo "🚀 Création + Publication événement Futsal..."
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
           
           RESPONSE=$(curl -s -w "\n%{http_code}" -X POST \
             "${{ secrets.VERCEL_URL }}/api/cron/create-event" \
-            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}")
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            -H "Content-Type: application/json")
           
           HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
           BODY=$(echo "$RESPONSE" | sed '$d')
           
-          echo "Status: $HTTP_CODE"
+          echo "📡 Status HTTP: $HTTP_CODE"
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+          
+          if command -v jq &> /dev/null; then
+            echo "📦 Réponse:"
+            echo "$BODY" | jq '.'
+            
+            ALREADY=$(echo "$BODY" | jq -r '.alreadyExists // false')
+            EMAILS=$(echo "$BODY" | jq -r '.emailsSent // 0')
+            TITLE=$(echo "$BODY" | jq -r '.eventTitle // "Événement"')
+            
+            echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+            
+            if [ "$ALREADY" = "true" ]; then
+              echo "ℹ️  Événement déjà existant pour cette semaine"
+            else
+              echo "✅ Événement créé: $TITLE"
+              echo "📧 Emails envoyés: $EMAILS abonné(s)"
+            fi
+          else
+            echo "$BODY"
+          fi
           
           if [ "$HTTP_CODE" -eq "200" ]; then
-            echo "✅ Événement créé"
+            exit 0
           else
-            echo "❌ Erreur: $BODY"
+            echo "❌ Erreur HTTP $HTTP_CODE"
             exit 1
           fi
 
   send-reminders:
     runs-on: ubuntu-latest
+    if: github.event.schedule == '0 7 * * *' || github.event.inputs.action == 'send-reminders' || github.event.inputs.action == 'all'
+    
     steps:
       - name: 📧 Envoyer rappels J-1/J-2
         run: |
-          echo "🚀 Envoi rappels..."
+          echo "🚀 Envoi rappels sport..."
           
           RESPONSE=$(curl -s -w "\n%{http_code}" -X GET \
             "${{ secrets.VERCEL_URL }}/api/cron/send-sport-reminders" \
@@ -50,11 +86,17 @@ jobs:
           HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
           BODY=$(echo "$RESPONSE" | sed '$d')
           
-          echo "Status: $HTTP_CODE"
+          echo "📡 Status: $HTTP_CODE"
+          
+          if command -v jq &> /dev/null; then
+            EMAILS=$(echo "$BODY" | jq -r '.totalEmailsSent // 0')
+            echo "📧 Rappels envoyés: $EMAILS"
+          fi
           
           if [ "$HTTP_CODE" -eq "200" ]; then
-            echo "✅ Rappels envoyés"
+            echo "✅ Terminé"
+            exit 0
           else
-            echo "❌ Erreur: $BODY"
+            echo "❌ Erreur"
             exit 1
           fi
