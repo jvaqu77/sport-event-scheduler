@@ -1,0 +1,60 @@
+# .github/workflows/sport-automation.yml
+
+name: Sport Events Automation
+
+on:
+  schedule:
+    # Mercredis à 10h UTC - Créer événement
+    - cron: '0 10 * * 3'
+    
+    # Tous les jours à 7h UTC - Rappels J-1/J-2
+    - cron: '0 7 * * *'
+  
+  workflow_dispatch:
+
+jobs:
+  create-event:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 📅 Créer événement hebdomadaire
+        run: |
+          echo "🚀 Création événement..."
+          
+          RESPONSE=$(curl -s -w "\n%{http_code}" -X POST \
+            "${{ secrets.VERCEL_URL }}/api/cron/create-event" \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}")
+          
+          HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
+          BODY=$(echo "$RESPONSE" | sed '$d')
+          
+          echo "Status: $HTTP_CODE"
+          
+          if [ "$HTTP_CODE" -eq "200" ]; then
+            echo "✅ Événement créé"
+          else
+            echo "❌ Erreur: $BODY"
+            exit 1
+          fi
+
+  send-reminders:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 📧 Envoyer rappels J-1/J-2
+        run: |
+          echo "🚀 Envoi rappels..."
+          
+          RESPONSE=$(curl -s -w "\n%{http_code}" -X GET \
+            "${{ secrets.VERCEL_URL }}/api/cron/send-sport-reminders" \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}")
+          
+          HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
+          BODY=$(echo "$RESPONSE" | sed '$d')
+          
+          echo "Status: $HTTP_CODE"
+          
+          if [ "$HTTP_CODE" -eq "200" ]; then
+            echo "✅ Rappels envoyés"
+          else
+            echo "❌ Erreur: $BODY"
+            exit 1
+          fi
