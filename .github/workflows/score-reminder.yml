@@ -1,0 +1,20 @@
+name: Rappel Saisie des Scores
+on:
+  schedule:
+    # "0 13" UTC correspond à 15h00 heure de Paris en été (UTC+2)
+    # ou 14h00 en hiver (UTC+1).
+    # Ajuste l'heure selon tes besoins (format: Minute Heure Jour Mois JourSemaine)
+    - cron: '0 13 * * *'
+  
+  # Permet de lancer le cron manuellement depuis l'interface GitHub pour tester
+  workflow_dispatch:
+
+jobs:
+  trigger-cron:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call API Route
+        run: |
+          curl -X POST ${{ secrets.APP_URL }}/api/cron/remind-scores \
+          -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+          -H "Content-Type: application/json"
