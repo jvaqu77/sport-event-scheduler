@@ -2,7 +2,8 @@ name: Check Minimum Participants
 
 on:
   schedule:
-    - cron: '*/10 * * * *'
+    # Plage large UTC couvrant 8h-20h Paris (été UTC+2 et hiver UTC+1)
+    - cron: '0 6-19 * * *'
   workflow_dispatch:
 
 jobs:
@@ -14,8 +15,9 @@ jobs:
         run: |
           echo "🚀 Vérification du seuil minimum..."
           echo "📍 URL: ${{ secrets.VERCEL_URL }}"
+          echo "🕐 Exécution UTC: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
           
-          # Appel avec curl (suit les redirections automatiquement)
+          # Appel avec curl
           RESPONSE=$(curl -s -L -w "\n%{http_code}" -X GET \
             "${{ secrets.VERCEL_URL }}/api/cron/check-min-participants" \
             -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
@@ -29,12 +31,12 @@ jobs:
           echo "📡 Status HTTP: $HTTP_CODE"
           echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
           
-          # Afficher le corps de la réponse (avec ou sans jq)
+          # Afficher la réponse
           if command -v jq &> /dev/null; then
-            echo "📦 Réponse (formatée):"
+            echo "📦 Réponse:"
             echo "$BODY" | jq '.'
           else
-            echo "📦 Réponse (brute):"
+            echo "📦 Réponse:"
             echo "$BODY"
           fi
           
@@ -44,16 +46,50 @@ jobs:
           if [ "$HTTP_CODE" -eq "200" ]; then
             echo "✅ Succès"
             
-            # Extraire les stats (avec ou sans jq)
             if command -v jq &> /dev/null; then
-              CHECKED=$(echo "$BODY" | jq -r '.checked // 0')
-              EMAILS=$(echo "$BODY" | jq -r '.emailsSent // 0')
+              # Vérifier si c'était hors créneau
+              SKIPPED_TZ=$(echo "$BODY" | jq -r '.skippedTimezone // false')
               
-              echo "📊 Événements vérifiés: $CHECKED"
-              echo "📧 Emails envoyés: $EMAILS"
+              if [ "$SKIPPED_TZ" = "true" ]; then
+                PARIS_TIME=$(echo "$BODY" | jq -r '.parisTime // "?"')
+                echo ""
+                echo "🌙 Hors créneau Paris ($PARIS_TIME) — aucune vérification effectuée"
+                exit 0
+              fi
+              
+              CHECKED=$(echo "$BODY" | jq -r '.checked // 0')
+              MIN_REACHED=$(echo "$BODY" | jq -r '.minReached // 0')
+              EMAILS=$(echo "$BODY" | jq -r '.emailsSent // 0')
+              ERRORS=$(echo "$BODY" | jq -r '.errors // 0')
+              SKIPPED_PAST=$(echo "$BODY" | jq -r '.skipped.past // 0')
+              SKIPPED_NOTIFIED=$(echo "$BODY" | jq -r '.skipped.alreadyNotified // 0')
+              SKIPPED_FAILED=$(echo "$BODY" | jq -r '.skipped.failed // 0')
+              PARIS_TIME=$(echo "$BODY" | jq -r '.parisTime // "?"')
+              MESSAGE=$(echo "$BODY" | jq -r '.message // ""')
+              
+              echo ""
+              echo "🕐 Heure Paris: $PARIS_TIME"
+              echo ""
+              echo "📊 RÉSUMÉ:"
+              echo "   ├── Événements vérifiés: $CHECKED"
+              echo "   ├── Seuils atteints: $MIN_REACHED"
+              echo "   ├── Emails envoyés: $EMAILS"
+              echo "   ├── Erreurs: $ERRORS"
+              echo "   └── Ignorés:"
+              echo "       ├── Passés: $SKIPPED_PAST"
+              echo "       ├── Déjà notifiés: $SKIPPED_NOTIFIED"
+              echo "       └── En échec définitif: $SKIPPED_FAILED"
+              echo ""
+              echo "💬 $MESSAGE"
               
               if [ "$EMAILS" -gt "0" ]; then
+                echo ""
                 echo "🎉 $EMAILS email(s) admin envoyé(s) !"
+              fi
+              
+              if [ "$ERRORS" -gt "0" ]; then
+                echo ""
+                echo "⚠️  $ERRORS erreur(s) détectée(s) — vérifier les logs"
               fi
             fi
             
