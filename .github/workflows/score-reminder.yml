@@ -15,6 +15,6 @@ jobs:
     steps:
       - name: Call API Route
         run: |
-          curl -X POST ${{ secrets.APP_URL }}/api/cron/remind-scores \
+          curl -X POST ${{ secrets.VERCEL_URL }}/api/cron/remind-scores \
           -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
           -H "Content-Type: application/json"
