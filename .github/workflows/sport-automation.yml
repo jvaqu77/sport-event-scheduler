@@ -1,102 +1,185 @@
-# .github/workflows/sport-automation.yml
+// app/api/sports/notify-group-formed/route.ts
 
-name: Sport Events Automation
+import { NextRequest, NextResponse } from "next/server"
+import nodemailer from "nodemailer"
+import { adminDb } from "@/lib/firebase-admin"
 
-on:
-  schedule:
-    # Jeudi à 14h UTC (15h Paris hiver, 16h Paris été) - CRÉER + PUBLIER
-    - cron: '0 14 * * 4'
-    
-    # Tous les jours à 7h UTC - RAPPELS J-1/J-2
-    - cron: '0 7 * * *'
-  
-  workflow_dispatch:
-    inputs:
-      action:
-        description: 'Action à exécuter'
-        required: false
-        type: choice
-        options:
-          - all
-          - create-event
-          - send-reminders
+// Config Nodemailer
+const transporter = nodemailer.createTransport({
+  service: "gmail",
+  auth: {
+    user: process.env.GMAIL_USER,
+    pass: process.env.GMAIL_APP_PASSWORD,
+  },
+})
 
-jobs:
-  create-and-publish-event:
-    runs-on: ubuntu-latest
-    if: github.event.schedule == '0 14 * * 4' || github.event.inputs.action == 'create-event' || github.event.inputs.action == 'all'
-    
-    steps:
-      - name: 📅 Créer et publier événement Futsal
-        run: |
-          echo "🚀 Création + Publication événement Futsal..."
-          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+// ✅ Email(s) admin à notifier
+const ADMIN_EMAILS = (process.env.ADMIN_NOTIFICATION_EMAILS || process.env.GMAIL_USER || "").split(",").map(e => e.trim()).filter(Boolean)
+
+export async function POST(request: NextRequest) {
+  try {
+    const { 
+      pollId, 
+      dateKey, 
+      dayLabel,
+      time,
+      groupNumber,
+      totalGroups,
+      players, 
+      sportName,
+      weekNumber,
+    } = await request.json()
+
+    console.log(`📧 [GROUP FORMED] Groupe ${groupNumber} formé pour ${dayLabel} (S${weekNumber})`)
+
+    if (ADMIN_EMAILS.length === 0) {
+      console.warn("⚠️ [GROUP FORMED] Aucun email admin configuré")
+      return NextResponse.json({ success: false, error: "Aucun email admin configuré" }, { status: 400 })
+    }
+
+    // Construire la liste des joueurs
+    const playersList = (players as { userName: string; userEmail: string; courtPreference?: string }[])
+      .map((p, i) => {
+        const pref = p.courtPreference || "Peu importe"
+        return `<tr>
+          <td style="padding: 8px 12px; border-bottom: 1px solid #e5e7eb; font-size: 14px; color: #374151;">${i + 1}. ${p.userName}</td>
+          <td style="padding: 8px 12px; border-bottom: 1px solid #e5e7eb; font-size: 14px; color: #6b7280;">${p.userEmail}</td>
+          <td style="padding: 8px 12px; border-bottom: 1px solid #e5e7eb; font-size: 14px; color: #6b7280;">${pref}</td>
+        </tr>`
+      })
+      .join("")
+
+    // Compter les votes de terrain
+    const courtVotes: Record<string, number> = {}
+    ;(players as { courtPreference?: string }[]).forEach(p => {
+      if (p.courtPreference) {
+        courtVotes[p.courtPreference] = (courtVotes[p.courtPreference] || 0) + 1
+      }
+    })
+
+    const topCourt = Object.entries(courtVotes).sort(([, a], [, b]) => b - a)[0]
+    const courtRecommendation = topCourt 
+      ? `${topCourt[0].replace("padel-", "Padel ")} (${topCourt[1]} vote${topCourt[1] > 1 ? "s" : ""})`
+      : "Aucune préférence exprimée"
+
+    // URL vers l'admin
+    const adminUrl = `${process.env.NEXT_PUBLIC_APP_URL}/admin/sports/availability`
+
+    const htmlContent = `
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+      </head>
+      <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; margin: 0; padding: 0; background-color: #f5f5f5;">
+        <div style="max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; overflow: hidden; margin-top: 20px; margin-bottom: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.1);">
           
-          RESPONSE=$(curl -s -w "\n%{http_code}" -X POST \
-            "${{ secrets.VERCEL_URL }}/api/cron/create-event" \
-            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
-            -H "Content-Type: application/json")
+          <!-- Header -->
+          <div style="background: linear-gradient(135deg, #059669, #10b981); padding: 30px; text-align: center;">
+            <h1 style="color: #ffffff; margin: 0; font-size: 24px;">🎾 Groupe complet !</h1>
+            <p style="color: rgba(255,255,255,0.9); margin: 10px 0 0 0; font-size: 16px;">${sportName || "Padel"} - Semaine ${weekNumber}</p>
+          </div>
           
-          HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
-          BODY=$(echo "$RESPONSE" | sed '$d')
-          
-          echo "📡 Status HTTP: $HTTP_CODE"
-          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-          
-          if command -v jq &> /dev/null; then
-            echo "📦 Réponse:"
-            echo "$BODY" | jq '.'
+          <!-- Content -->
+          <div style="padding: 30px;">
             
-            ALREADY=$(echo "$BODY" | jq -r '.alreadyExists // false')
-            EMAILS=$(echo "$BODY" | jq -r '.emailsSent // 0')
-            TITLE=$(echo "$BODY" | jq -r '.eventTitle // "Événement"')
-            
-            echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-            
-            if [ "$ALREADY" = "true" ]; then
-              echo "ℹ️  Événement déjà existant pour cette semaine"
-            else
-              echo "✅ Événement créé: $TITLE"
-              echo "📧 Emails envoyés: $EMAILS abonné(s)"
-            fi
-          else
-            echo "$BODY"
-          fi
-          
-          if [ "$HTTP_CODE" -eq "200" ]; then
-            exit 0
-          else
-            echo "❌ Erreur HTTP $HTTP_CODE"
-            exit 1
-          fi
+            <!-- Alerte -->
+            <div style="background-color: #ecfdf5; border: 2px solid #6ee7b7; border-radius: 8px; padding: 20px; margin-bottom: 25px; text-align: center;">
+              <p style="margin: 0 0 5px 0; font-size: 28px;">✅</p>
+              <p style="margin: 0 0 5px 0; font-size: 18px; font-weight: bold; color: #065f46;">
+                Groupe ${groupNumber} formé
+              </p>
+              <p style="margin: 0; font-size: 14px; color: #047857;">
+                ${totalGroups > 1 ? `${totalGroups} groupe${totalGroups > 1 ? "s" : ""} au total pour ce jour` : "Premier groupe du jour"}
+              </p>
+            </div>
 
-  send-reminders:
-    runs-on: ubuntu-latest
-    if: github.event.schedule == '0 7 * * *' || github.event.inputs.action == 'send-reminders' || github.event.inputs.action == 'all'
-    
-    steps:
-      - name: 📧 Envoyer rappels J-1/J-2
-        run: |
-          echo "🚀 Envoi rappels sport..."
+            <!-- Détails du créneau -->
+            <div style="background-color: #f0fdf4; border-radius: 8px; padding: 16px; margin-bottom: 20px;">
+              <table style="width: 100%; border-collapse: collapse;">
+                <tr>
+                  <td style="padding: 4px 0; font-size: 14px; color: #6b7280; width: 100px;">📅 Jour</td>
+                  <td style="padding: 4px 0; font-size: 14px; color: #111827; font-weight: 600;">${dayLabel}</td>
+                </tr>
+                <tr>
+                  <td style="padding: 4px 0; font-size: 14px; color: #6b7280;">🕐 Horaire</td>
+                  <td style="padding: 4px 0; font-size: 14px; color: #111827; font-weight: 600;">${time}</td>
+                </tr>
+                <tr>
+                  <td style="padding: 4px 0; font-size: 14px; color: #6b7280;">🎾 Terrain</td>
+                  <td style="padding: 4px 0; font-size: 14px; color: #111827; font-weight: 600;">${courtRecommendation}</td>
+                </tr>
+              </table>
+            </div>
+
+            <!-- Joueurs -->
+            <h3 style="font-size: 16px; color: #111827; margin-bottom: 12px;">👥 Joueurs du groupe ${groupNumber} :</h3>
+            
+            <table style="width: 100%; border-collapse: collapse; margin-bottom: 25px;">
+              <thead>
+                <tr style="background-color: #f9fafb;">
+                  <th style="padding: 8px 12px; text-align: left; font-size: 12px; text-transform: uppercase; color: #6b7280; border-bottom: 2px solid #e5e7eb;">Joueur</th>
+                  <th style="padding: 8px 12px; text-align: left; font-size: 12px; text-transform: uppercase; color: #6b7280; border-bottom: 2px solid #e5e7eb;">Email</th>
+                  <th style="padding: 8px 12px; text-align: left; font-size: 12px; text-transform: uppercase; color: #6b7280; border-bottom: 2px solid #e5e7eb;">Terrain préféré</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${playersList}
+              </tbody>
+            </table>
+
+            <!-- Action -->
+            <p style="font-size: 14px; color: #6b7280; margin-bottom: 20px;">
+              ⚡ Un terrain doit être réservé pour ce groupe. Cliquez ci-dessous pour gérer la réservation.
+            </p>
+            
+            <div style="text-align: center; margin: 30px 0;">
+              <a href="${adminUrl}" style="display: inline-block; background-color: #059669; color: #ffffff; padding: 14px 28px; text-decoration: none; border-radius: 8px; font-weight: 600; font-size: 16px;">
+                📋 Gérer les réservations
+              </a>
+            </div>
+          </div>
           
-          RESPONSE=$(curl -s -w "\n%{http_code}" -X GET \
-            "${{ secrets.VERCEL_URL }}/api/cron/send-sport-reminders" \
-            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}")
-          
-          HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
-          BODY=$(echo "$RESPONSE" | sed '$d')
-          
-          echo "📡 Status: $HTTP_CODE"
-          
-          if command -v jq &> /dev/null; then
-            EMAILS=$(echo "$BODY" | jq -r '.totalEmailsSent // 0')
-            echo "📧 Rappels envoyés: $EMAILS"
-          fi
-          
-          if [ "$HTTP_CODE" -eq "200" ]; then
-            echo "✅ Terminé"
-            exit 0
-          else
-            echo "❌ Erreur"
-            exit 1
-          fi
+          <!-- Footer -->
+          <div style="background-color: #f9fafb; padding: 20px; text-align: center; border-top: 1px solid #e5e7eb;">
+            <p style="margin: 0; font-size: 12px; color: #9ca3af;">
+              CSE Thales AEC Rungis - Notification automatique
+            </p>
+            <p style="margin: 5px 0 0 0; font-size: 11px; color: #d1d5db;">
+              Cette notification est envoyée automatiquement lorsqu'un groupe de joueurs est complet.
+            </p>
+          </div>
+        </div>
+      </body>
+      </html>
+    `
+
+    const mailOptions = {
+      from: `"CSE Sports - Thales AEC Rungis" <${process.env.GMAIL_USER}>`,
+      to: ADMIN_EMAILS,
+      subject: `✅ ${sportName || "Padel"} : Groupe ${groupNumber} formé — ${dayLabel} (S${weekNumber})`,
+      html: htmlContent,
+    }
+
+    const info = await transporter.sendMail(mailOptions)
+
+    console.log(`✅ [GROUP FORMED] Email envoyé aux admins! ID: ${info.messageId}`)
+
+    return NextResponse.json({
+      success: true,
+      adminCount: ADMIN_EMAILS.length,
+      messageId: info.messageId,
+    })
+
+  } catch (error) {
+    console.error("❌ [GROUP FORMED] Erreur:", error)
+    return NextResponse.json(
+      {
+        success: false,
+        error: error instanceof Error ? error.message : "Erreur d'envoi email",
+      },
+      { status: 500 }
+    )
+  }
+}
