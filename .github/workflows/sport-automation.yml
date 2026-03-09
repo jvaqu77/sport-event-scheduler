@@ -4,10 +4,10 @@ name: 🏆 Sports Automation
 
 on:
   schedule:
-    - cron: '0 14 * * 4'           # Jeudi 14h UTC → Création
-    - cron: '0 7 * * *'            # Tous les jours 7h → Rappels
-    - cron: '0 8,10,12,14,16,18,20,22 * * *'  # Toutes les 2h → Check groupes
-  
+    - cron: '0 14 * * 4'                        # Jeudi 14h UTC → Création
+    - cron: '0 7 * * *'                         # Tous les jours 7h → Rappels Futsal
+    - cron: '0 8,10,12,14,16,18,20,22 * * *'   # Toutes les 2h → Check groupes Padel
+
   workflow_dispatch:
     inputs:
       sport:
@@ -26,89 +26,88 @@ env:
   AUTH_TOKEN: ${{ secrets.CRON_SECRET }}
 
 jobs:
-  context:
+  # ═══════════════════════════════════════════════════════════
+  # PADEL - Création sondage (Jeudi)
+  # ═══════════════════════════════════════════════════════════
+  padel-create:
     runs-on: ubuntu-latest
-    outputs:
-      is_thursday: ${{ steps.check.outputs.is_thursday }}
-      is_daily: ${{ steps.check.outputs.is_daily }}
-      is_periodic: ${{ steps.check.outputs.is_periodic }}
-      run_futsal: ${{ steps.check.outputs.run_futsal }}
-      run_padel: ${{ steps.check.outputs.run_padel }}
+    if: |
+      github.event.schedule == '0 14 * * 4' || 
+      (github.event.inputs.action == 'create' && github.event.inputs.sport != 'futsal') ||
+      github.event.inputs.action == 'all'
     steps:
-      - id: check
-        run: |
-          S="${{ github.event.schedule }}"
-          A="${{ github.event.inputs.action }}"
-          SP="${{ github.event.inputs.sport }}"
-          
-          [[ "$S" == "0 14 * * 4" || "$A" == "create" || "$A" == "all" ]] && echo "is_thursday=true" >> $GITHUB_OUTPUT || echo "is_thursday=false" >> $GITHUB_OUTPUT
-          [[ "$S" == "0 7 * * *" || "$A" == "reminders" || "$A" == "all" ]] && echo "is_daily=true" >> $GITHUB_OUTPUT || echo "is_daily=false" >> $GITHUB_OUTPUT
-          [[ "$S" == "0 8,10,12,14,16,18,20,22 * * *" || "$A" == "check-groups" || "$A" == "all" ]] && echo "is_periodic=true" >> $GITHUB_OUTPUT || echo "is_periodic=false" >> $GITHUB_OUTPUT
-          
-          [[ -z "$SP" || "$SP" == "all" || "$SP" == "futsal" ]] && echo "run_futsal=true" >> $GITHUB_OUTPUT || echo "run_futsal=false" >> $GITHUB_OUTPUT
-          [[ -z "$SP" || "$SP" == "all" || "$SP" == "padel" ]] && echo "run_padel=true" >> $GITHUB_OUTPUT || echo "run_padel=false" >> $GITHUB_OUTPUT
-
-  futsal:
-    needs: context
-    if: needs.context.outputs.run_futsal == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: ⚽ Créer événement
-        if: needs.context.outputs.is_thursday == 'true'
-        run: |
-          curl -sf -X POST "${{ env.API_URL }}/api/cron/create-event" \
-            -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" \
-            -H "Content-Type: application/json" | jq '.'
-
-      - name: 📧 Rappels
-        if: needs.context.outputs.is_daily == 'true'
-        run: |
-          curl -sf "${{ env.API_URL }}/api/cron/send-sport-reminders" \
-            -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" | jq '.'
-
-  padel:
-    needs: context
-    if: needs.context.outputs.run_padel == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: 🎾 Créer sondage
-        if: needs.context.outputs.is_thursday == 'true'
+      - name: 🎾 Créer sondage Padel
         run: |
           echo "🎾 Création sondage Padel..."
           RESP=$(curl -s -w "\n%{http_code}" -X POST \
             "${{ env.API_URL }}/api/cron/padel/create-poll" \
             -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" \
             -H "Content-Type: application/json")
+          
           CODE=$(echo "$RESP" | tail -n1)
           BODY=$(echo "$RESP" | sed '$d')
-          echo "$BODY" | jq '.'
+          
+          echo "$BODY" | jq '.' 2>/dev/null || echo "$BODY"
+          
           [ "$CODE" -eq "200" ] || exit 1
 
-      - name: 👥 Vérifier groupes
-        if: needs.context.outputs.is_periodic == 'true'
+  # ═══════════════════════════════════════════════════════════
+  # PADEL - Vérification groupes (Toutes les 2h)
+  # ═══════════════════════════════════════════════════════════
+  padel-check-groups:
+    runs-on: ubuntu-latest
+    if: |
+      github.event.schedule == '0 8,10,12,14,16,18,20,22 * * *' || 
+      (github.event.inputs.action == 'check-groups' && github.event.inputs.sport != 'futsal') ||
+      github.event.inputs.action == 'all'
+    steps:
+      - name: 👥 Vérifier groupes Padel
         run: |
-          echo "👥 Check groupes Padel..."
+          echo "👥 Vérification groupes Padel..."
           RESP=$(curl -s -w "\n%{http_code}" -X POST \
             "${{ env.API_URL }}/api/cron/padel/check-groups" \
             -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" \
             -H "Content-Type: application/json")
+          
           CODE=$(echo "$RESP" | tail -n1)
           BODY=$(echo "$RESP" | sed '$d')
-          echo "$BODY" | jq '.'
+          
+          echo "$BODY" | jq '.' 2>/dev/null || echo "$BODY"
+          
           GROUPS=$(echo "$BODY" | jq -r '.newGroupsCount // 0')
-          [ "$GROUPS" -gt 0 ] && echo "::notice::🎾 $GROUPS nouveau(x) groupe(s) !"
+          [ "$GROUPS" -gt 0 ] && echo "🎾 $GROUPS nouveau(x) groupe(s) formé(s) !"
+          
           [ "$CODE" -eq "200" ] || exit 1
 
-  summary:
-    needs: [futsal, padel]
-    if: always()
+  # ═══════════════════════════════════════════════════════════
+  # FUTSAL - Création événement (Jeudi)
+  # ═══════════════════════════════════════════════════════════
+  futsal-create:
     runs-on: ubuntu-latest
+    if: |
+      github.event.schedule == '0 14 * * 4' || 
+      (github.event.inputs.action == 'create' && github.event.inputs.sport != 'padel') ||
+      github.event.inputs.action == 'all'
     steps:
-      - run: |
-          echo "# 🏆 Sports" >> $GITHUB_STEP_SUMMARY
-          echo "| Sport | Status |" >> $GITHUB_STEP_SUMMARY
-          echo "|-------|--------|" >> $GITHUB_STEP_SUMMARY
-          echo "| ⚽ Futsal | ${{ needs.futsal.result == 'success' && '✅' || needs.futsal.result == 'skipped' && '⏭️' || '❌' }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| 🎾 Padel | ${{ needs.padel.result == 'success' && '✅' || needs.padel.result == 'skipped' && '⏭️' || '❌' }} |" >> $GITHUB_STEP_SUMMARY
+      - name: ⚽ Créer événement Futsal
+        run: |
+          echo "⚽ Création événement Futsal..."
+          curl -sf -X POST "${{ env.API_URL }}/api/cron/create-event" \
+            -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" \
+            -H "Content-Type: application/json" | jq '.'
+
+  # ═══════════════════════════════════════════════════════════
+  # FUTSAL - Rappels (Tous les jours)
+  # ═══════════════════════════════════════════════════════════
+  futsal-reminders:
+    runs-on: ubuntu-latest
+    if: |
+      github.event.schedule == '0 7 * * *' || 
+      (github.event.inputs.action == 'reminders' && github.event.inputs.sport != 'padel') ||
+      github.event.inputs.action == 'all'
+    steps:
+      - name: 📧 Rappels Futsal
+        run: |
+          echo "📧 Envoi rappels Futsal..."
+          curl -sf "${{ env.API_URL }}/api/cron/send-sport-reminders" \
+            -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" | jq '.'
