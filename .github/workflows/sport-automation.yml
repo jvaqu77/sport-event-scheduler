@@ -5,8 +5,8 @@ name: 🏆 Sports Automation
 on:
   schedule:
     - cron: '0 14 * * 4'                        # Jeudi 14h UTC → Création
-    - cron: '0 7 * * *'                         # Tous les jours 7h → Rappels Futsal
-    - cron: '0 8,10,12,14,16,18,20,22 * * *'   # Toutes les 2h → Check groupes Padel
+    - cron: '0 7 * * *'                         # Tous les jours 7h → Rappels J-1
+    - cron: '0 8,10,12,14,16,18,20,22 * * *'   # Toutes les 2h → Check groupes
 
   workflow_dispatch:
     inputs:
@@ -39,17 +39,9 @@ jobs:
       - name: 🎾 Créer sondage Padel
         run: |
           echo "🎾 Création sondage Padel..."
-          RESP=$(curl -s -w "\n%{http_code}" -X POST \
-            "${{ env.API_URL }}/api/cron/padel/create-poll" \
+          curl -sf -X POST "${{ env.API_URL }}/api/cron/padel/create-poll" \
             -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" \
-            -H "Content-Type: application/json")
-          
-          CODE=$(echo "$RESP" | tail -n1)
-          BODY=$(echo "$RESP" | sed '$d')
-          
-          echo "$BODY" | jq '.' 2>/dev/null || echo "$BODY"
-          
-          [ "$CODE" -eq "200" ] || exit 1
+            -H "Content-Type: application/json" | jq '.'
 
   # ═══════════════════════════════════════════════════════════
   # PADEL - Vérification groupes (Toutes les 2h)
@@ -64,20 +56,30 @@ jobs:
       - name: 👥 Vérifier groupes Padel
         run: |
           echo "👥 Vérification groupes Padel..."
-          RESP=$(curl -s -w "\n%{http_code}" -X POST \
-            "${{ env.API_URL }}/api/cron/padel/check-groups" \
-            -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" \
-            -H "Content-Type: application/json")
-          
-          CODE=$(echo "$RESP" | tail -n1)
-          BODY=$(echo "$RESP" | sed '$d')
-          
-          echo "$BODY" | jq '.' 2>/dev/null || echo "$BODY"
-          
-          GROUPS=$(echo "$BODY" | jq -r '.newGroupsCount // 0')
-          [ "$GROUPS" -gt 0 ] && echo "🎾 $GROUPS nouveau(x) groupe(s) formé(s) !"
-          
-          [ "$CODE" -eq "200" ] || exit 1
+          RESP=$(curl -s -X POST "${{ env.API_URL }}/api/cron/padel/check-groups" \
+            -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}")
+          echo "$RESP" | jq '.'
+          GROUPS=$(echo "$RESP" | jq -r '.newGroupsCount // 0')
+          [ "$GROUPS" -gt 0 ] && echo "🎾 $GROUPS nouveau(x) groupe(s) !"
+
+  # ═══════════════════════════════════════════════════════════
+  # PADEL - Rappels J-1 (Tous les jours 7h)
+  # ═══════════════════════════════════════════════════════════
+  padel-reminders:
+    runs-on: ubuntu-latest
+    if: |
+      github.event.schedule == '0 7 * * *' || 
+      (github.event.inputs.action == 'reminders' && github.event.inputs.sport != 'futsal') ||
+      github.event.inputs.action == 'all'
+    steps:
+      - name: 📧 Rappels Padel J-1
+        run: |
+          echo "📧 Envoi rappels Padel J-1..."
+          RESP=$(curl -s -X POST "${{ env.API_URL }}/api/cron/padel/send-reminders" \
+            -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}")
+          echo "$RESP" | jq '.'
+          EMAILS=$(echo "$RESP" | jq -r '.emailsSent // 0')
+          echo "📧 $EMAILS rappel(s) envoyé(s)"
 
   # ═══════════════════════════════════════════════════════════
   # FUTSAL - Création événement (Jeudi)
@@ -91,13 +93,11 @@ jobs:
     steps:
       - name: ⚽ Créer événement Futsal
         run: |
-          echo "⚽ Création événement Futsal..."
           curl -sf -X POST "${{ env.API_URL }}/api/cron/create-event" \
-            -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" \
-            -H "Content-Type: application/json" | jq '.'
+            -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" | jq '.'
 
   # ═══════════════════════════════════════════════════════════
-  # FUTSAL - Rappels (Tous les jours)
+  # FUTSAL - Rappels J-1/J-2 (Tous les jours 7h)
   # ═══════════════════════════════════════════════════════════
   futsal-reminders:
     runs-on: ubuntu-latest
@@ -108,6 +108,5 @@ jobs:
     steps:
       - name: 📧 Rappels Futsal
         run: |
-          echo "📧 Envoi rappels Futsal..."
           curl -sf "${{ env.API_URL }}/api/cron/send-sport-reminders" \
             -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" | jq '.'
