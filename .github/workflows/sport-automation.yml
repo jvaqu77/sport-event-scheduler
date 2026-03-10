@@ -51,13 +51,18 @@ jobs:
           echo "📦 Réponse brute:"
           echo "$BODY"
 
+          if [ "$CODE" -ne 200 ]; then
+            echo "❌ Erreur HTTP $CODE"
+            exit 1
+          fi
+
           if echo "$BODY" | jq empty >/dev/null 2>&1; then
             echo "$BODY" | jq '.'
           else
             echo "⚠️ Réponse non-JSON"
           fi
 
-          [ "$CODE" -eq 200 ] || exit 1
+          exit 0
 
   # ═══════════════════════════════════════════════════════════
   # PADEL - Vérification groupes (Toutes les 2h)
@@ -85,11 +90,19 @@ jobs:
           echo "📦 Réponse brute:"
           echo "$BODY"
 
+          if [ "$CODE" -ne 200 ]; then
+            echo "❌ Erreur HTTP $CODE"
+            exit 1
+          fi
+
           if echo "$BODY" | jq empty >/dev/null 2>&1; then
             echo "✅ JSON valide:"
             echo "$BODY" | jq '.'
 
             GROUPS=$(echo "$BODY" | jq -r '.newGroupsCount // .completeGroups // 0')
+            GROUPS=${GROUPS:-0}
+
+            echo "➡️ GROUPS=$GROUPS"
             echo "new_groups=$GROUPS" >> "$GITHUB_OUTPUT"
 
             if [ "$GROUPS" -gt 0 ]; then
@@ -97,12 +110,11 @@ jobs:
             fi
           else
             echo "⚠️ Réponse non-JSON, jq ignoré."
+            echo "new_groups=0" >> "$GITHUB_OUTPUT"
           fi
 
-          if [ "$CODE" -ne 200 ]; then
-            echo "❌ Erreur HTTP $CODE"
-            exit 1
-          fi
+          echo "✅ Step terminé"
+          exit 0
 
       - name: 📊 Résumé groupes Padel
         if: steps.check-groups.outputs.new_groups != '' && steps.check-groups.outputs.new_groups != '0'
@@ -136,6 +148,11 @@ jobs:
           echo "📦 Réponse brute:"
           echo "$BODY"
 
+          if [ "$CODE" -ne 200 ]; then
+            echo "❌ Erreur HTTP $CODE"
+            exit 1
+          fi
+
           if echo "$BODY" | jq empty >/dev/null 2>&1; then
             echo "$BODY" | jq '.'
             EMAILS=$(echo "$BODY" | jq -r '.emailsSent // 0')
@@ -144,7 +161,7 @@ jobs:
             echo "⚠️ Réponse non-JSON"
           fi
 
-          [ "$CODE" -eq 200 ] || exit 1
+          exit 0
 
   # ═══════════════════════════════════════════════════════════
   # FUTSAL - Création événement (Jeudi)
@@ -171,13 +188,18 @@ jobs:
           echo "📦 Réponse brute:"
           echo "$BODY"
 
+          if [ "$CODE" -ne 200 ]; then
+            echo "❌ Erreur HTTP $CODE"
+            exit 1
+          fi
+
           if echo "$BODY" | jq empty >/dev/null 2>&1; then
             echo "$BODY" | jq '.'
           else
             echo "⚠️ Réponse non-JSON"
           fi
 
-          [ "$CODE" -eq 200 ] || exit 1
+          exit 0
 
   # ═══════════════════════════════════════════════════════════
   # FUTSAL - Rappels J-1/J-2 (Tous les jours 7h)
@@ -203,10 +225,15 @@ jobs:
           echo "📦 Réponse brute:"
           echo "$BODY"
 
+          if [ "$CODE" -ne 200 ]; then
+            echo "❌ Erreur HTTP $CODE"
+            exit 1
+          fi
+
           if echo "$BODY" | jq empty >/dev/null 2>&1; then
             echo "$BODY" | jq '.'
           else
             echo "⚠️ Réponse non-JSON"
           fi
 
-          [ "$CODE" -eq 200 ] || exit 1
+          exit 0
