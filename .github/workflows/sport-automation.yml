@@ -47,20 +47,53 @@ jobs:
   # PADEL - Vérification groupes (Toutes les 2h)
   # ═══════════════════════════════════════════════════════════
   padel-check-groups:
-    runs-on: ubuntu-latest
-    if: |
-      github.event.schedule == '0 8,10,12,14,16,18,20,22 * * *' || 
-      (github.event.inputs.action == 'check-groups' && github.event.inputs.sport != 'futsal') ||
-      github.event.inputs.action == 'all'
-    steps:
-      - name: 👥 Vérifier groupes Padel
+  runs-on: ubuntu-latest
+  if: |
+    github.event.schedule == '0 8,10,12,14,16,18,20,22 * * *' || 
+    (github.event.inputs.action == 'check-groups' && github.event.inputs.sport != 'futsal') ||
+    github.event.inputs.action == 'all'
+  steps:
+    - name: 👥 Vérifier groupes Padel
+        id: check-groups
         run: |
           echo "👥 Vérification groupes Padel..."
-          RESP=$(curl -s -X POST "${{ env.API_URL }}/api/cron/padel/check-groups" \
-            -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}")
-          echo "$RESP" | jq '.'
-          GROUPS=$(echo "$RESP" | jq -r '.newGroupsCount // 0')
-          [ "$GROUPS" -gt 0 ] && echo "🎾 $GROUPS nouveau(x) groupe(s) !"
+          RESP=$(curl -s -w "\n%{http_code}" -X POST \
+            "${{ env.API_URL }}/api/cron/padel/check-groups" \
+            -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" \
+            -H "Content-Type: application/json")
+
+          CODE=$(echo "$RESP" | tail -n1)
+          BODY=$(echo "$RESP" | sed '$d')
+
+          echo "📡 HTTP code: $CODE"
+          echo "📦 Réponse brute:"
+          echo "$BODY"
+
+          # Essayer de parser en JSON uniquement si c'est valide
+          if echo "$BODY" | jq empty >/dev/null 2>&1; then
+            echo "✅ JSON valide, détail :"
+            echo "$BODY" | jq '.'
+
+            GROUPS=$(echo "$BODY" | jq -r '.newGroupsCount // .completeGroups // 0')
+            echo "new_groups=$GROUPS" >> $GITHUB_OUTPUT
+
+            if [ "$GROUPS" -gt 0 ]; then
+              echo "::notice::🎾 $GROUPS nouveau(x) groupe(s) Padel formé(s) !"
+            fi
+          else
+            echo "⚠️ Réponse non-JSON, jq ignoré."
+          fi
+
+          if [ "$CODE" -ne 200 ]; then
+            echo "❌ Erreur HTTP $CODE"
+            exit 1
+          fi
+    - name: 📊 Résumé groupes Padel
+      if: steps.check-groups.outputs.new_groups != '' && steps.check-groups.outputs.new_groups != '0'
+      run: |
+        echo "## 🎾 Groupes Padel complets" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "- 👥 Nouveaux groupes: ${{ steps.check-groups.outputs.new_groups }}" >> $GITHUB_STEP_SUMMARY
 
   # ═══════════════════════════════════════════════════════════
   # PADEL - Rappels J-1 (Tous les jours 7h)
