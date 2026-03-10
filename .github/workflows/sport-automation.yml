@@ -67,7 +67,7 @@ jobs:
   # ═══════════════════════════════════════════════════════════
   # PADEL - Vérification groupes (Toutes les 2h)
   # ═══════════════════════════════════════════════════════════
-  padel-check-groups:
+    padel-check-groups:
     runs-on: ubuntu-latest
     if: |
       github.event.schedule == '0 8,10,12,14,16,18,20,22 * * *' || 
@@ -76,53 +76,52 @@ jobs:
     steps:
       - name: 👥 Vérifier groupes Padel
         id: check-groups
+        shell: bash
         run: |
           echo "👥 Vérification groupes Padel..."
-          RESP=$(curl -sS --connect-timeout 10 --max-time 30 --fail-with-body -w "\n%{http_code}" -X POST \
+          set +e
+
+          RESP=$(curl -sS --connect-timeout 10 --max-time 30 -w "\n%{http_code}" -X POST \
             "${{ env.API_URL }}/api/cron/padel/check-groups" \
             -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" \
             -H "Content-Type: application/json")
 
-          CODE=$(echo "$RESP" | tail -n1)
-          BODY=$(echo "$RESP" | sed '$d')
+          CODE="$(echo "$RESP" | tail -n1)"
+          BODY="$(echo "$RESP" | sed '$d')"
 
           echo "📡 HTTP code: $CODE"
           echo "📦 Réponse brute:"
           echo "$BODY"
 
-          if [ "$CODE" -ne 200 ]; then
+          if [ "$CODE" != "200" ]; then
             echo "❌ Erreur HTTP $CODE"
             exit 1
           fi
 
-          if echo "$BODY" | jq empty >/dev/null 2>&1; then
-            echo "✅ JSON valide:"
-            echo "$BODY" | jq '.'
+          # Pretty print si possible (sans casser le step)
+          echo "$BODY" | jq '.' 2>/dev/null || echo "⚠️ jq pretty print impossible"
 
-            GROUPS=$(echo "$BODY" | jq -r '.newGroupsCount // .completeGroups // 0')
-            GROUPS=${GROUPS:-0}
+          # Extraction 100% safe
+          GROUPS="$(echo "$BODY" | jq -r '.newGroupsCount // .completeGroups // 0' 2>/dev/null)"
+          if [ -z "$GROUPS" ] || ! echo "$GROUPS" | grep -Eq '^[0-9]+$'; then
+            GROUPS="0"
+          fi
 
-            echo "➡️ GROUPS=$GROUPS"
+          echo "➡️ GROUPS=$GROUPS"
+
+          # Ecriture output safe
+          if [ -n "${GITHUB_OUTPUT:-}" ]; then
             echo "new_groups=$GROUPS" >> "$GITHUB_OUTPUT"
-
-            if [ "$GROUPS" -gt 0 ]; then
-              echo "::notice::🎾 $GROUPS nouveau(x) groupe(s) Padel formé(s) !"
-            fi
           else
-            echo "⚠️ Réponse non-JSON, jq ignoré."
-            echo "new_groups=0" >> "$GITHUB_OUTPUT"
+            echo "⚠️ GITHUB_OUTPUT non défini"
+          fi
+
+          if [ "$GROUPS" -gt 0 ]; then
+            echo "::notice::🎾 $GROUPS nouveau(x) groupe(s) Padel formé(s) !"
           fi
 
           echo "✅ Step terminé"
           exit 0
-
-      - name: 📊 Résumé groupes Padel
-        if: steps.check-groups.outputs.new_groups != '' && steps.check-groups.outputs.new_groups != '0'
-        run: |
-          echo "## 🎾 Groupes Padel complets" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "- 👥 Nouveaux groupes: ${{ steps.check-groups.outputs.new_groups }}" >> $GITHUB_STEP_SUMMARY
-
   # ═══════════════════════════════════════════════════════════
   # PADEL - Rappels J-1 (Tous les jours 7h)
   # ═══════════════════════════════════════════════════════════
