@@ -32,45 +32,44 @@ jobs:
   padel-create:
     runs-on: ubuntu-latest
     if: |
-      github.event.schedule == '0 14 * * 4' || 
+      github.event.schedule == '0 14 * * 4' ||
       (github.event.inputs.action == 'create' && github.event.inputs.sport != 'futsal') ||
       github.event.inputs.action == 'all'
     steps:
       - name: 🎾 Créer sondage Padel
+        shell: bash
         run: |
           echo "🎾 Création sondage Padel..."
-          RESP=$(curl -sS --connect-timeout 10 --max-time 30 --fail-with-body -w "\n%{http_code}" -X POST \
+          set +e
+
+          RESP=$(curl -sS --connect-timeout 10 --max-time 30 -w "\n%{http_code}" -X POST \
             "${{ env.API_URL }}/api/cron/padel/create-poll" \
             -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" \
             -H "Content-Type: application/json")
 
-          CODE=$(echo "$RESP" | tail -n1)
-          BODY=$(echo "$RESP" | sed '$d')
+          CODE="$(echo "$RESP" | tail -n1)"
+          BODY="$(echo "$RESP" | sed '$d')"
 
           echo "📡 HTTP code: $CODE"
           echo "📦 Réponse brute:"
           echo "$BODY"
 
-          if [ "$CODE" -ne 200 ]; then
+          if [ "$CODE" != "200" ]; then
             echo "❌ Erreur HTTP $CODE"
             exit 1
           fi
 
-          if echo "$BODY" | jq empty >/dev/null 2>&1; then
-            echo "$BODY" | jq '.'
-          else
-            echo "⚠️ Réponse non-JSON"
-          fi
-
+          echo "$BODY" | jq '.' 2>/dev/null || echo "⚠️ jq pretty print impossible"
+          echo "✅ Step terminé"
           exit 0
 
   # ═══════════════════════════════════════════════════════════
   # PADEL - Vérification groupes (Toutes les 2h)
   # ═══════════════════════════════════════════════════════════
-    padel-check-groups:
+  padel-check-groups:
     runs-on: ubuntu-latest
     if: |
-      github.event.schedule == '0 8,10,12,14,16,18,20,22 * * *' || 
+      github.event.schedule == '0 8,10,12,14,16,18,20,22 * * *' ||
       (github.event.inputs.action == 'check-groups' && github.event.inputs.sport != 'futsal') ||
       github.event.inputs.action == 'all'
     steps:
@@ -109,7 +108,7 @@ jobs:
 
           echo "➡️ GROUPS=$GROUPS"
 
-          # Ecriture output safe
+          # Output safe
           if [ -n "${GITHUB_OUTPUT:-}" ]; then
             echo "new_groups=$GROUPS" >> "$GITHUB_OUTPUT"
           else
@@ -122,44 +121,56 @@ jobs:
 
           echo "✅ Step terminé"
           exit 0
+
+      - name: 📊 Résumé groupes Padel
+        if: steps.check-groups.outputs.new_groups != '' && steps.check-groups.outputs.new_groups != '0'
+        shell: bash
+        run: |
+          echo "## 🎾 Groupes Padel complets" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 👥 Nouveaux groupes: ${{ steps.check-groups.outputs.new_groups }}" >> "$GITHUB_STEP_SUMMARY"
+
   # ═══════════════════════════════════════════════════════════
   # PADEL - Rappels J-1 (Tous les jours 7h)
   # ═══════════════════════════════════════════════════════════
   padel-reminders:
     runs-on: ubuntu-latest
     if: |
-      github.event.schedule == '0 7 * * *' || 
+      github.event.schedule == '0 7 * * *' ||
       (github.event.inputs.action == 'reminders' && github.event.inputs.sport != 'futsal') ||
       github.event.inputs.action == 'all'
     steps:
       - name: 📧 Rappels Padel J-1
+        shell: bash
         run: |
           echo "📧 Envoi rappels Padel J-1..."
-          RESP=$(curl -sS --connect-timeout 10 --max-time 30 --fail-with-body -w "\n%{http_code}" -X POST \
+          set +e
+
+          RESP=$(curl -sS --connect-timeout 10 --max-time 30 -w "\n%{http_code}" -X POST \
             "${{ env.API_URL }}/api/cron/padel/send-reminders" \
             -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" \
             -H "Content-Type: application/json")
 
-          CODE=$(echo "$RESP" | tail -n1)
-          BODY=$(echo "$RESP" | sed '$d')
+          CODE="$(echo "$RESP" | tail -n1)"
+          BODY="$(echo "$RESP" | sed '$d')"
 
           echo "📡 HTTP code: $CODE"
           echo "📦 Réponse brute:"
           echo "$BODY"
 
-          if [ "$CODE" -ne 200 ]; then
+          if [ "$CODE" != "200" ]; then
             echo "❌ Erreur HTTP $CODE"
             exit 1
           fi
 
-          if echo "$BODY" | jq empty >/dev/null 2>&1; then
-            echo "$BODY" | jq '.'
-            EMAILS=$(echo "$BODY" | jq -r '.emailsSent // 0')
-            echo "📧 $EMAILS rappel(s) envoyé(s)"
-          else
-            echo "⚠️ Réponse non-JSON"
+          echo "$BODY" | jq '.' 2>/dev/null || echo "⚠️ jq pretty print impossible"
+
+          EMAILS="$(echo "$BODY" | jq -r '.emailsSent // 0' 2>/dev/null)"
+          if [ -z "$EMAILS" ] || ! echo "$EMAILS" | grep -Eq '^[0-9]+$'; then
+            EMAILS="0"
           fi
 
+          echo "📧 $EMAILS rappel(s) envoyé(s)"
           exit 0
 
   # ═══════════════════════════════════════════════════════════
@@ -168,36 +179,34 @@ jobs:
   futsal-create:
     runs-on: ubuntu-latest
     if: |
-      github.event.schedule == '0 14 * * 4' || 
+      github.event.schedule == '0 14 * * 4' ||
       (github.event.inputs.action == 'create' && github.event.inputs.sport != 'padel') ||
       github.event.inputs.action == 'all'
     steps:
       - name: ⚽ Créer événement Futsal
+        shell: bash
         run: |
           echo "⚽ Création événement Futsal..."
-          RESP=$(curl -sS --connect-timeout 10 --max-time 30 --fail-with-body -w "\n%{http_code}" -X POST \
+          set +e
+
+          RESP=$(curl -sS --connect-timeout 10 --max-time 30 -w "\n%{http_code}" -X POST \
             "${{ env.API_URL }}/api/cron/create-event" \
             -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" \
             -H "Content-Type: application/json")
 
-          CODE=$(echo "$RESP" | tail -n1)
-          BODY=$(echo "$RESP" | sed '$d')
+          CODE="$(echo "$RESP" | tail -n1)"
+          BODY="$(echo "$RESP" | sed '$d')"
 
           echo "📡 HTTP code: $CODE"
           echo "📦 Réponse brute:"
           echo "$BODY"
 
-          if [ "$CODE" -ne 200 ]; then
+          if [ "$CODE" != "200" ]; then
             echo "❌ Erreur HTTP $CODE"
             exit 1
           fi
 
-          if echo "$BODY" | jq empty >/dev/null 2>&1; then
-            echo "$BODY" | jq '.'
-          else
-            echo "⚠️ Réponse non-JSON"
-          fi
-
+          echo "$BODY" | jq '.' 2>/dev/null || echo "⚠️ jq pretty print impossible"
           exit 0
 
   # ═══════════════════════════════════════════════════════════
@@ -206,33 +215,31 @@ jobs:
   futsal-reminders:
     runs-on: ubuntu-latest
     if: |
-      github.event.schedule == '0 7 * * *' || 
+      github.event.schedule == '0 7 * * *' ||
       (github.event.inputs.action == 'reminders' && github.event.inputs.sport != 'padel') ||
       github.event.inputs.action == 'all'
     steps:
       - name: 📧 Rappels Futsal
+        shell: bash
         run: |
           echo "📧 Envoi rappels Futsal..."
-          RESP=$(curl -sS --connect-timeout 10 --max-time 30 --fail-with-body -w "\n%{http_code}" -X GET \
+          set +e
+
+          RESP=$(curl -sS --connect-timeout 10 --max-time 30 -w "\n%{http_code}" -X GET \
             "${{ env.API_URL }}/api/cron/send-sport-reminders" \
             -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}")
 
-          CODE=$(echo "$RESP" | tail -n1)
-          BODY=$(echo "$RESP" | sed '$d')
+          CODE="$(echo "$RESP" | tail -n1)"
+          BODY="$(echo "$RESP" | sed '$d')"
 
           echo "📡 HTTP code: $CODE"
           echo "📦 Réponse brute:"
           echo "$BODY"
 
-          if [ "$CODE" -ne 200 ]; then
+          if [ "$CODE" != "200" ]; then
             echo "❌ Erreur HTTP $CODE"
             exit 1
           fi
 
-          if echo "$BODY" | jq empty >/dev/null 2>&1; then
-            echo "$BODY" | jq '.'
-          else
-            echo "⚠️ Réponse non-JSON"
-          fi
-
+          echo "$BODY" | jq '.' 2>/dev/null || echo "⚠️ jq pretty print impossible"
           exit 0
