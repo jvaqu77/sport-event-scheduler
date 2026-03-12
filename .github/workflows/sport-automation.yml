@@ -1,3 +1,5 @@
+# .github/workflows/sport-automation.yml
+
 name: 🏆 Sports Automation
 
 on:
@@ -27,7 +29,7 @@ jobs:
   # ═══════════════════════════════════════════════════════════
   # 🏓 WARM-UP — Réveiller Vercel avant les vrais appels
   # ═══════════════════════════════════════════════════════════
-  warmup:                                          # ← AJOUTÉ
+  warmup:
     runs-on: ubuntu-latest
     steps:
       - name: 🏓 Ping de réveil Vercel
@@ -45,7 +47,7 @@ jobs:
   # ═══════════════════════════════════════════════════════════
   padel-create:
     runs-on: ubuntu-latest
-    needs: warmup                                   # ← AJOUTÉ
+    needs: warmup
     if: |
       github.event.schedule == '0 14 * * 4' ||
       (github.event.inputs.action == 'create' && github.event.inputs.sport != 'futsal') ||
@@ -61,7 +63,6 @@ jobs:
             "${{ env.API_URL }}/api/cron/padel/create-poll" \
             -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" \
             -H "Content-Type: application/json")
-          #                    ↑ connect-timeout 30  ↑ max-time 120  ← MODIFIÉ
 
           CODE="$(echo "$RESP" | tail -n1)"
           BODY="$(echo "$RESP" | sed '$d')"
@@ -75,7 +76,78 @@ jobs:
             exit 1
           fi
 
-          echo "$BODY" | jq '.' 2>/dev/null || echo "⚠️ jq pretty print impossible"
+          echo "$BODY" | jq '.' 2>/dev/null || echo "⚠️ jq indisponible"
+
+          # ══════════════════════════════════════════
+          # 📊 Rapport détaillé des emails
+          # ══════════════════════════════════════════
+          ALREADY=$(echo "$BODY" | jq -r '.alreadyExists // false' 2>/dev/null)
+
+          if [ "$ALREADY" = "true" ]; then
+            echo "::notice::ℹ️ Sondage déjà existant — aucun email envoyé"
+            exit 0
+          fi
+
+          TOTAL=$(echo "$BODY" | jq -r '.emails.total // 0' 2>/dev/null)
+          SENT=$(echo "$BODY" | jq -r '.emails.sent // 0' 2>/dev/null)
+          FAILED=$(echo "$BODY" | jq -r '.emails.failed // 0' 2>/dev/null)
+          POLL_ID=$(echo "$BODY" | jq -r '.pollId // "?"' 2>/dev/null)
+          WEEK=$(echo "$BODY" | jq -r '.weekNumber // "?"' 2>/dev/null)
+
+          echo ""
+          echo "══════════════════════════════════════"
+          echo "📧 RAPPORT EMAILS PADEL S$WEEK"
+          echo "══════════════════════════════════════"
+          echo "📋 Sondage   : $POLL_ID"
+          echo "👥 Ciblés    : $TOTAL"
+          echo "✅ Envoyés   : $SENT"
+          echo "❌ Échoués   : $FAILED"
+          echo "══════════════════════════════════════"
+
+          echo ""
+          echo "📬 Destinataires :"
+          echo "$BODY" | jq -r '.emails.recipients[]? // empty' 2>/dev/null | while read email; do
+            echo "  ✅ $email"
+          done
+
+          if [ "$FAILED" -gt 0 ]; then
+            echo ""
+            echo "⚠️ Erreurs :"
+            echo "$BODY" | jq -r '.emails.errors[]? | "  ❌ \(.email): \(.error)"' 2>/dev/null
+          fi
+
+          # Alertes GitHub
+          if [ "$SENT" -eq 0 ] && [ "$TOTAL" -gt 0 ]; then
+            echo "::error::🚨 AUCUN email envoyé sur $TOTAL abonnés !"
+            exit 1
+          fi
+
+          if [ "$FAILED" -gt 0 ]; then
+            echo "::warning::⚠️ $FAILED email(s) échoué(s) sur $TOTAL"
+          fi
+
+          echo "::notice::✅ $SENT/$TOTAL emails envoyés avec succès"
+
+          # 📋 Summary GitHub
+          {
+            echo "## 🎾 Sondage Padel S$WEEK créé"
+            echo ""
+            echo "| Métrique | Valeur |"
+            echo "|----------|--------|"
+            echo "| 📋 Sondage | \`$POLL_ID\` |"
+            echo "| 👥 Abonnés ciblés | $TOTAL |"
+            echo "| ✅ Emails envoyés | $SENT |"
+            echo "| ❌ Emails échoués | $FAILED |"
+            echo ""
+            if [ "$SENT" -gt 0 ]; then
+              echo "### 📬 Destinataires"
+              echo ""
+              echo "$BODY" | jq -r '.emails.recipients[]? // empty' 2>/dev/null | while read email; do
+                echo "- ✅ $email"
+              done
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
           echo "✅ Step terminé"
           exit 0
 
@@ -84,7 +156,7 @@ jobs:
   # ═══════════════════════════════════════════════════════════
   padel-check-groups:
     runs-on: ubuntu-latest
-    needs: warmup                                   # ← AJOUTÉ
+    needs: warmup
     if: |
       github.event.schedule == '0 8,10,12,14,16,18,20,22 * * *' ||
       (github.event.inputs.action == 'check-groups' && github.event.inputs.sport != 'futsal') ||
@@ -101,7 +173,6 @@ jobs:
             "${{ env.API_URL }}/api/cron/padel/check-groups" \
             -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" \
             -H "Content-Type: application/json")
-          #                    ↑ connect-timeout 30  ↑ max-time 120  ← MODIFIÉ
 
           CODE="$(echo "$RESP" | tail -n1)"
           BODY="$(echo "$RESP" | sed '$d')"
@@ -150,7 +221,7 @@ jobs:
   # ═══════════════════════════════════════════════════════════
   padel-reminders:
     runs-on: ubuntu-latest
-    needs: warmup                                   # ← AJOUTÉ
+    needs: warmup
     if: |
       github.event.schedule == '0 7 * * *' ||
       (github.event.inputs.action == 'reminders' && github.event.inputs.sport != 'futsal') ||
@@ -166,7 +237,6 @@ jobs:
             "${{ env.API_URL }}/api/cron/padel/send-reminders" \
             -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" \
             -H "Content-Type: application/json")
-          #                    ↑ connect-timeout 30  ↑ max-time 120  ← MODIFIÉ
 
           CODE="$(echo "$RESP" | tail -n1)"
           BODY="$(echo "$RESP" | sed '$d')"
@@ -195,7 +265,7 @@ jobs:
   # ═══════════════════════════════════════════════════════════
   futsal-create:
     runs-on: ubuntu-latest
-    needs: warmup                                   # ← AJOUTÉ
+    needs: warmup
     if: |
       github.event.schedule == '0 14 * * 4' ||
       (github.event.inputs.action == 'create' && github.event.inputs.sport != 'padel') ||
@@ -211,7 +281,6 @@ jobs:
             "${{ env.API_URL }}/api/cron/create-event" \
             -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" \
             -H "Content-Type: application/json")
-          #                    ↑ connect-timeout 30  ↑ max-time 120  ← MODIFIÉ
 
           CODE="$(echo "$RESP" | tail -n1)"
           BODY="$(echo "$RESP" | sed '$d')"
@@ -233,7 +302,7 @@ jobs:
   # ═══════════════════════════════════════════════════════════
   futsal-reminders:
     runs-on: ubuntu-latest
-    needs: warmup                                   # ← AJOUTÉ
+    needs: warmup
     if: |
       github.event.schedule == '0 7 * * *' ||
       (github.event.inputs.action == 'reminders' && github.event.inputs.sport != 'padel') ||
@@ -248,7 +317,6 @@ jobs:
           RESP=$(curl -sS --connect-timeout 30 --max-time 120 -w "\n%{http_code}" -X GET \
             "${{ env.API_URL }}/api/cron/send-sport-reminders" \
             -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}")
-          #                    ↑ connect-timeout 30  ↑ max-time 120  ← MODIFIÉ
 
           CODE="$(echo "$RESP" | tail -n1)"
           BODY="$(echo "$RESP" | sed '$d')"
