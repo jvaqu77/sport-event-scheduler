@@ -1,12 +1,10 @@
-# .github/workflows/sport-automation.yml
-
 name: 🏆 Sports Automation
 
 on:
   schedule:
-    - cron: '0 14 * * 4'                        # Jeudi 14h UTC → Création
-    - cron: '0 7 * * *'                         # Tous les jours 7h → Rappels J-1
-    - cron: '0 8,10,12,14,16,18,20,22 * * *'    # Toutes les 2h → Check groupes
+    - cron: '0 14 * * 4'
+    - cron: '0 7 * * *'
+    - cron: '0 8,10,12,14,16,18,20,22 * * *'
 
   workflow_dispatch:
     inputs:
@@ -27,10 +25,27 @@ env:
 
 jobs:
   # ═══════════════════════════════════════════════════════════
+  # 🏓 WARM-UP — Réveiller Vercel avant les vrais appels
+  # ═══════════════════════════════════════════════════════════
+  warmup:                                          # ← AJOUTÉ
+    runs-on: ubuntu-latest
+    steps:
+      - name: 🏓 Ping de réveil Vercel
+        run: |
+          echo "🏓 Réveil du serveur Vercel..."
+          curl -s --max-time 120 -o /dev/null -w "HTTP %{http_code} en %{time_total}s" \
+            "${{ env.API_URL }}/api/health" || true
+          echo ""
+          echo "⏳ Pause 5s pour stabiliser..."
+          sleep 5
+          echo "✅ Serveur prêt"
+
+  # ═══════════════════════════════════════════════════════════
   # PADEL - Création sondage (Jeudi)
   # ═══════════════════════════════════════════════════════════
   padel-create:
     runs-on: ubuntu-latest
+    needs: warmup                                   # ← AJOUTÉ
     if: |
       github.event.schedule == '0 14 * * 4' ||
       (github.event.inputs.action == 'create' && github.event.inputs.sport != 'futsal') ||
@@ -42,10 +57,11 @@ jobs:
           echo "🎾 Création sondage Padel..."
           set +e
 
-          RESP=$(curl -sS --connect-timeout 10 --max-time 30 -w "\n%{http_code}" -X POST \
+          RESP=$(curl -sS --connect-timeout 30 --max-time 120 -w "\n%{http_code}" -X POST \
             "${{ env.API_URL }}/api/cron/padel/create-poll" \
             -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" \
             -H "Content-Type: application/json")
+          #                    ↑ connect-timeout 30  ↑ max-time 120  ← MODIFIÉ
 
           CODE="$(echo "$RESP" | tail -n1)"
           BODY="$(echo "$RESP" | sed '$d')"
@@ -68,6 +84,7 @@ jobs:
   # ═══════════════════════════════════════════════════════════
   padel-check-groups:
     runs-on: ubuntu-latest
+    needs: warmup                                   # ← AJOUTÉ
     if: |
       github.event.schedule == '0 8,10,12,14,16,18,20,22 * * *' ||
       (github.event.inputs.action == 'check-groups' && github.event.inputs.sport != 'futsal') ||
@@ -80,10 +97,11 @@ jobs:
           echo "👥 Vérification groupes Padel..."
           set +e
 
-          RESP=$(curl -sS --connect-timeout 10 --max-time 30 -w "\n%{http_code}" -X POST \
+          RESP=$(curl -sS --connect-timeout 30 --max-time 120 -w "\n%{http_code}" -X POST \
             "${{ env.API_URL }}/api/cron/padel/check-groups" \
             -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" \
             -H "Content-Type: application/json")
+          #                    ↑ connect-timeout 30  ↑ max-time 120  ← MODIFIÉ
 
           CODE="$(echo "$RESP" | tail -n1)"
           BODY="$(echo "$RESP" | sed '$d')"
@@ -97,10 +115,8 @@ jobs:
             exit 1
           fi
 
-          # Pretty print si possible (sans casser le step)
           echo "$BODY" | jq '.' 2>/dev/null || echo "⚠️ jq pretty print impossible"
 
-          # Extraction 100% safe
           GROUPS="$(echo "$BODY" | jq -r '.newGroupsCount // .completeGroups // 0' 2>/dev/null)"
           if [ -z "$GROUPS" ] || ! echo "$GROUPS" | grep -Eq '^[0-9]+$'; then
             GROUPS="0"
@@ -108,7 +124,6 @@ jobs:
 
           echo "➡️ GROUPS=$GROUPS"
 
-          # Output safe
           if [ -n "${GITHUB_OUTPUT:-}" ]; then
             echo "new_groups=$GROUPS" >> "$GITHUB_OUTPUT"
           else
@@ -135,6 +150,7 @@ jobs:
   # ═══════════════════════════════════════════════════════════
   padel-reminders:
     runs-on: ubuntu-latest
+    needs: warmup                                   # ← AJOUTÉ
     if: |
       github.event.schedule == '0 7 * * *' ||
       (github.event.inputs.action == 'reminders' && github.event.inputs.sport != 'futsal') ||
@@ -146,10 +162,11 @@ jobs:
           echo "📧 Envoi rappels Padel J-1..."
           set +e
 
-          RESP=$(curl -sS --connect-timeout 10 --max-time 30 -w "\n%{http_code}" -X POST \
+          RESP=$(curl -sS --connect-timeout 30 --max-time 120 -w "\n%{http_code}" -X POST \
             "${{ env.API_URL }}/api/cron/padel/send-reminders" \
             -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" \
             -H "Content-Type: application/json")
+          #                    ↑ connect-timeout 30  ↑ max-time 120  ← MODIFIÉ
 
           CODE="$(echo "$RESP" | tail -n1)"
           BODY="$(echo "$RESP" | sed '$d')"
@@ -178,6 +195,7 @@ jobs:
   # ═══════════════════════════════════════════════════════════
   futsal-create:
     runs-on: ubuntu-latest
+    needs: warmup                                   # ← AJOUTÉ
     if: |
       github.event.schedule == '0 14 * * 4' ||
       (github.event.inputs.action == 'create' && github.event.inputs.sport != 'padel') ||
@@ -189,10 +207,11 @@ jobs:
           echo "⚽ Création événement Futsal..."
           set +e
 
-          RESP=$(curl -sS --connect-timeout 10 --max-time 30 -w "\n%{http_code}" -X POST \
+          RESP=$(curl -sS --connect-timeout 30 --max-time 120 -w "\n%{http_code}" -X POST \
             "${{ env.API_URL }}/api/cron/create-event" \
             -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" \
             -H "Content-Type: application/json")
+          #                    ↑ connect-timeout 30  ↑ max-time 120  ← MODIFIÉ
 
           CODE="$(echo "$RESP" | tail -n1)"
           BODY="$(echo "$RESP" | sed '$d')"
@@ -214,6 +233,7 @@ jobs:
   # ═══════════════════════════════════════════════════════════
   futsal-reminders:
     runs-on: ubuntu-latest
+    needs: warmup                                   # ← AJOUTÉ
     if: |
       github.event.schedule == '0 7 * * *' ||
       (github.event.inputs.action == 'reminders' && github.event.inputs.sport != 'padel') ||
@@ -225,9 +245,10 @@ jobs:
           echo "📧 Envoi rappels Futsal..."
           set +e
 
-          RESP=$(curl -sS --connect-timeout 10 --max-time 30 -w "\n%{http_code}" -X GET \
+          RESP=$(curl -sS --connect-timeout 30 --max-time 120 -w "\n%{http_code}" -X GET \
             "${{ env.API_URL }}/api/cron/send-sport-reminders" \
             -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}")
+          #                    ↑ connect-timeout 30  ↑ max-time 120  ← MODIFIÉ
 
           CODE="$(echo "$RESP" | tail -n1)"
           BODY="$(echo "$RESP" | sed '$d')"
