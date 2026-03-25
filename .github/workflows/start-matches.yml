@@ -1,0 +1,25 @@
+name: Démarrage Automatique des Matchs
+
+on:
+  schedule:
+    # Toutes les heures entre 8h et 20h UTC
+    - cron: '0 8-20 * * *'
+
+  workflow_dispatch:
+    inputs:
+      debug:
+        description: 'Activer le mode dryRun'
+        required: false
+        default: 'false'
+        type: boolean
+
+jobs:
+  start-matches:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Démarrer les matchs
+        run: |
+          curl -X POST ${{ secrets.VERCEL_URL }}/api/cron/start-matches \
+          -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+          -H "Content-Type: application/json"
