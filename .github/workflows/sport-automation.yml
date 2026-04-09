@@ -4,9 +4,10 @@ name: 🏆 Sports Automation
 
 on:
   schedule:
-    - cron: '0 14 * * 4'
-    - cron: '0 7 * * *'
-    - cron: '0 8,10,12,14,16,18,20,22 * * *'
+    - cron: '0 14 * * 4'                      # Jeudi 14h - Créer S+1
+    - cron: '0 7 * * *'                       # Tous les jours 7h - Rappels
+    - cron: '0 8,10,12,14,16,18,20,22 * * *'  # Toutes les 2h - Check groupes
+    - cron: '0 14 * * 5'                      # ✅ Vendredi 14h - Masquer S
 
   workflow_dispatch:
     inputs:
@@ -19,7 +20,7 @@ on:
         description: 'Action'
         type: choice
         default: 'all'
-        options: [all, create, reminders, check-groups]
+        options: [all, create, reminders, check-groups, hide-current]
 
 env:
   API_URL: ${{ secrets.VERCEL_URL }}
@@ -43,7 +44,7 @@ jobs:
           echo "✅ Serveur prêt"
 
   # ═══════════════════════════════════════════════════════════
-  # PADEL - Création sondage (Jeudi)
+  # PADEL - Création sondage (Jeudi 14h)
   # ═══════════════════════════════════════════════════════════
   padel-create:
     runs-on: ubuntu-latest
@@ -78,9 +79,6 @@ jobs:
 
           echo "$BODY" | jq '.' 2>/dev/null || echo "⚠️ jq indisponible"
 
-          # ══════════════════════════════════════════
-          # 📊 Rapport détaillé des emails
-          # ══════════════════════════════════════════
           ALREADY=$(echo "$BODY" | jq -r '.alreadyExists // false' 2>/dev/null)
 
           if [ "$ALREADY" = "true" ]; then
@@ -116,7 +114,6 @@ jobs:
             echo "$BODY" | jq -r '.emails.errors[]? | "  ❌ \(.email): \(.error)"' 2>/dev/null
           fi
 
-          # Alertes GitHub
           if [ "$SENT" -eq 0 ] && [ "$TOTAL" -gt 0 ]; then
             echo "::error::🚨 AUCUN email envoyé sur $TOTAL abonnés !"
             exit 1
@@ -128,7 +125,6 @@ jobs:
 
           echo "::notice::✅ $SENT/$TOTAL emails envoyés avec succès"
 
-          # 📋 Summary GitHub
           {
             echo "## 🎾 Sondage Padel S$WEEK créé"
             echo ""
@@ -146,6 +142,78 @@ jobs:
                 echo "- ✅ $email"
               done
             fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "✅ Step terminé"
+          exit 0
+
+  # ═══════════════════════════════════════════════════════════
+  # PADEL - Masquer semaine en cours (Vendredi 14h)
+  # ═══════════════════════════════════════════════════════════
+  padel-hide-current:
+    runs-on: ubuntu-latest
+    needs: warmup
+    if: |
+      github.event.schedule == '0 14 * * 5' ||
+      (github.event.inputs.action == 'hide-current' && (github.event.inputs.sport == 'padel' || github.event.inputs.sport == 'all'))
+    steps:
+      - name: 🔒 Masquer sondage Padel semaine en cours
+        shell: bash
+        run: |
+          echo "🔒 Masquage sondage Padel semaine en cours..."
+          set +e
+
+          RESP=$(curl -sS --connect-timeout 30 --max-time 120 -w "\n%{http_code}" -X POST \
+            "${{ env.API_URL }}/api/cron/padel/hide-current-week" \
+            -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" \
+            -H "Content-Type: application/json")
+
+          CODE="$(echo "$RESP" | tail -n1)"
+          BODY="$(echo "$RESP" | sed '$d')"
+
+          echo "📡 HTTP code: $CODE"
+          echo "📦 Réponse brute:"
+          echo "$BODY"
+
+          if [ "$CODE" != "200" ]; then
+            echo "❌ Erreur HTTP $CODE"
+            exit 1
+          fi
+
+          echo "$BODY" | jq '.' 2>/dev/null || echo "⚠️ jq indisponible"
+
+          POLL_ID=$(echo "$BODY" | jq -r '.pollId // "?"' 2>/dev/null)
+          WEEK=$(echo "$BODY" | jq -r '.weekNumber // "?"' 2>/dev/null)
+          ALREADY_HIDDEN=$(echo "$BODY" | jq -r '.alreadyHidden // false' 2>/dev/null)
+          FOUND=$(echo "$BODY" | jq -r '.found // true' 2>/dev/null)
+
+          echo ""
+          echo "══════════════════════════════════════"
+          echo "🔒 MASQUAGE SONDAGE PADEL S$WEEK"
+          echo "══════════════════════════════════════"
+          echo "📋 Sondage : $POLL_ID"
+
+          if [ "$FOUND" = "false" ]; then
+            echo "ℹ️ Sondage non trouvé"
+            echo "::notice::Sondage Padel S$WEEK introuvable (déjà supprimé ?)"
+          elif [ "$ALREADY_HIDDEN" = "true" ]; then
+            echo "✅ Déjà masqué"
+            echo "::notice::Sondage Padel S$WEEK déjà masqué"
+          else
+            echo "✅ Masqué avec succès"
+            echo "::notice::🔒 Sondage Padel S$WEEK masqué automatiquement"
+          fi
+
+          echo "══════════════════════════════════════"
+
+          {
+            echo "## 🔒 Sondage Padel S$WEEK masqué"
+            echo ""
+            echo "| Métrique | Valeur |"
+            echo "|----------|--------|"
+            echo "| 📋 Sondage | \`$POLL_ID\` |"
+            echo "| 🔒 Statut | Masqué (visible: false) |"
+            echo "| 📅 Masqué le | Vendredi 14h |"
           } >> "$GITHUB_STEP_SUMMARY"
 
           echo "✅ Step terminé"
@@ -261,7 +329,7 @@ jobs:
           exit 0
 
   # ═══════════════════════════════════════════════════════════
-  # BADMINTON - Création sondage (Jeudi)
+  # BADMINTON - Création sondage (Jeudi 14h)
   # ═══════════════════════════════════════════════════════════
   badminton-create:
     runs-on: ubuntu-latest
@@ -296,9 +364,6 @@ jobs:
 
           echo "$BODY" | jq '.' 2>/dev/null || echo "⚠️ jq indisponible"
 
-          # ══════════════════════════════════════════
-          # 📊 Rapport détaillé des emails
-          # ══════════════════════════════════════════
           ALREADY=$(echo "$BODY" | jq -r '.alreadyExists // false' 2>/dev/null)
 
           if [ "$ALREADY" = "true" ]; then
@@ -334,7 +399,6 @@ jobs:
             echo "$BODY" | jq -r '.emails.errors[]? | "  ❌ \(.email): \(.error)"' 2>/dev/null
           fi
 
-          # Alertes GitHub
           if [ "$SENT" -eq 0 ] && [ "$TOTAL" -gt 0 ]; then
             echo "::error::🚨 AUCUN email envoyé sur $TOTAL abonnés !"
             exit 1
@@ -346,7 +410,6 @@ jobs:
 
           echo "::notice::✅ $SENT/$TOTAL emails envoyés avec succès"
 
-          # 📋 Summary GitHub
           {
             echo "## 🏸 Sondage Badminton S$WEEK créé"
             echo ""
@@ -364,6 +427,78 @@ jobs:
                 echo "- ✅ $email"
               done
             fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "✅ Step terminé"
+          exit 0
+
+  # ═══════════════════════════════════════════════════════════
+  # BADMINTON - Masquer semaine en cours (Vendredi 14h)
+  # ═══════════════════════════════════════════════════════════
+  badminton-hide-current:
+    runs-on: ubuntu-latest
+    needs: warmup
+    if: |
+      github.event.schedule == '0 14 * * 5' ||
+      (github.event.inputs.action == 'hide-current' && (github.event.inputs.sport == 'badminton' || github.event.inputs.sport == 'all'))
+    steps:
+      - name: 🔒 Masquer sondage Badminton semaine en cours
+        shell: bash
+        run: |
+          echo "🔒 Masquage sondage Badminton semaine en cours..."
+          set +e
+
+          RESP=$(curl -sS --connect-timeout 30 --max-time 120 -w "\n%{http_code}" -X POST \
+            "${{ env.API_URL }}/api/cron/badminton/hide-current-week" \
+            -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" \
+            -H "Content-Type: application/json")
+
+          CODE="$(echo "$RESP" | tail -n1)"
+          BODY="$(echo "$RESP" | sed '$d')"
+
+          echo "📡 HTTP code: $CODE"
+          echo "📦 Réponse brute:"
+          echo "$BODY"
+
+          if [ "$CODE" != "200" ]; then
+            echo "❌ Erreur HTTP $CODE"
+            exit 1
+          fi
+
+          echo "$BODY" | jq '.' 2>/dev/null || echo "⚠️ jq indisponible"
+
+          POLL_ID=$(echo "$BODY" | jq -r '.pollId // "?"' 2>/dev/null)
+          WEEK=$(echo "$BODY" | jq -r '.weekNumber // "?"' 2>/dev/null)
+          ALREADY_HIDDEN=$(echo "$BODY" | jq -r '.alreadyHidden // false' 2>/dev/null)
+          FOUND=$(echo "$BODY" | jq -r '.found // true' 2>/dev/null)
+
+          echo ""
+          echo "══════════════════════════════════════"
+          echo "🔒 MASQUAGE SONDAGE BADMINTON S$WEEK"
+          echo "══════════════════════════════════════"
+          echo "📋 Sondage : $POLL_ID"
+
+          if [ "$FOUND" = "false" ]; then
+            echo "ℹ️ Sondage non trouvé"
+            echo "::notice::Sondage Badminton S$WEEK introuvable (déjà supprimé ?)"
+          elif [ "$ALREADY_HIDDEN" = "true" ]; then
+            echo "✅ Déjà masqué"
+            echo "::notice::Sondage Badminton S$WEEK déjà masqué"
+          else
+            echo "✅ Masqué avec succès"
+            echo "::notice::🔒 Sondage Badminton S$WEEK masqué automatiquement"
+          fi
+
+          echo "══════════════════════════════════════"
+
+          {
+            echo "## 🔒 Sondage Badminton S$WEEK masqué"
+            echo ""
+            echo "| Métrique | Valeur |"
+            echo "|----------|--------|"
+            echo "| 📋 Sondage | \`$POLL_ID\` |"
+            echo "| 🔒 Statut | Masqué (visible: false) |"
+            echo "| 📅 Masqué le | Vendredi 14h |"
           } >> "$GITHUB_STEP_SUMMARY"
 
           echo "✅ Step terminé"
@@ -479,7 +614,7 @@ jobs:
           exit 0
 
   # ═══════════════════════════════════════════════════════════
-  # FUTSAL - Création événement (Jeudi) + LOGS EMAILS
+  # FUTSAL - Création événement (Jeudi 14h) + LOGS EMAILS
   # ═══════════════════════════════════════════════════════════
   futsal-create:
     runs-on: ubuntu-latest
@@ -514,9 +649,6 @@ jobs:
 
           echo "$BODY" | jq '.' 2>/dev/null || echo "⚠️ jq indisponible"
 
-          # ══════════════════════════════════════════
-          # 📊 Rapport détaillé des emails FUTSAL
-          # ══════════════════════════════════════════
           ALREADY=$(echo "$BODY" | jq -r '.alreadyExists // false' 2>/dev/null)
 
           if [ "$ALREADY" = "true" ]; then
@@ -553,7 +685,6 @@ jobs:
             echo "$BODY" | jq -r '.emails.errors[]? | "  ❌ \(.email): \(.error)"' 2>/dev/null
           fi
 
-          # Alertes GitHub
           if [ "$SENT" -eq 0 ] && [ "$TOTAL" -gt 0 ]; then
             echo "::error::🚨 AUCUN email envoyé sur $TOTAL abonnés !"
             exit 1
@@ -565,7 +696,6 @@ jobs:
 
           echo "::notice::✅ $SENT/$TOTAL emails envoyés avec succès"
 
-          # 📋 Summary GitHub
           {
             echo "## ⚽ Événement Futsal créé"
             echo ""
