@@ -14,7 +14,7 @@ on:
         description: 'Sport'
         type: choice
         default: 'all'
-        options: [all, futsal, padel]
+        options: [all, futsal, padel, badminton]
       action:
         description: 'Action'
         type: choice
@@ -50,7 +50,7 @@ jobs:
     needs: warmup
     if: |
       github.event.schedule == '0 14 * * 4' ||
-      (github.event.inputs.action == 'create' && github.event.inputs.sport != 'futsal') ||
+      (github.event.inputs.action == 'create' && (github.event.inputs.sport == 'padel' || github.event.inputs.sport == 'all')) ||
       github.event.inputs.action == 'all'
     steps:
       - name: 🎾 Créer sondage Padel
@@ -159,7 +159,7 @@ jobs:
     needs: warmup
     if: |
       github.event.schedule == '0 8,10,12,14,16,18,20,22 * * *' ||
-      (github.event.inputs.action == 'check-groups' && github.event.inputs.sport != 'futsal') ||
+      (github.event.inputs.action == 'check-groups' && (github.event.inputs.sport == 'padel' || github.event.inputs.sport == 'all')) ||
       github.event.inputs.action == 'all'
     steps:
       - name: 👥 Vérifier groupes Padel
@@ -224,7 +224,7 @@ jobs:
     needs: warmup
     if: |
       github.event.schedule == '0 7 * * *' ||
-      (github.event.inputs.action == 'reminders' && github.event.inputs.sport != 'futsal') ||
+      (github.event.inputs.action == 'reminders' && (github.event.inputs.sport == 'padel' || github.event.inputs.sport == 'all')) ||
       github.event.inputs.action == 'all'
     steps:
       - name: 📧 Rappels Padel J-1
@@ -261,14 +261,232 @@ jobs:
           exit 0
 
   # ═══════════════════════════════════════════════════════════
-  # FUTSAL - Création événement (Jeudi)
+  # BADMINTON - Création sondage (Jeudi)
+  # ═══════════════════════════════════════════════════════════
+  badminton-create:
+    runs-on: ubuntu-latest
+    needs: warmup
+    if: |
+      github.event.schedule == '0 14 * * 4' ||
+      (github.event.inputs.action == 'create' && (github.event.inputs.sport == 'badminton' || github.event.inputs.sport == 'all')) ||
+      github.event.inputs.action == 'all'
+    steps:
+      - name: 🏸 Créer sondage Badminton
+        shell: bash
+        run: |
+          echo "🏸 Création sondage Badminton..."
+          set +e
+
+          RESP=$(curl -sS --connect-timeout 30 --max-time 120 -w "\n%{http_code}" -X POST \
+            "${{ env.API_URL }}/api/cron/badminton/create-poll" \
+            -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" \
+            -H "Content-Type: application/json")
+
+          CODE="$(echo "$RESP" | tail -n1)"
+          BODY="$(echo "$RESP" | sed '$d')"
+
+          echo "📡 HTTP code: $CODE"
+          echo "📦 Réponse brute:"
+          echo "$BODY"
+
+          if [ "$CODE" != "200" ]; then
+            echo "❌ Erreur HTTP $CODE"
+            exit 1
+          fi
+
+          echo "$BODY" | jq '.' 2>/dev/null || echo "⚠️ jq indisponible"
+
+          # ══════════════════════════════════════════
+          # 📊 Rapport détaillé des emails
+          # ══════════════════════════════════════════
+          ALREADY=$(echo "$BODY" | jq -r '.alreadyExists // false' 2>/dev/null)
+
+          if [ "$ALREADY" = "true" ]; then
+            echo "::notice::ℹ️ Sondage déjà existant — aucun email envoyé"
+            exit 0
+          fi
+
+          TOTAL=$(echo "$BODY" | jq -r '.emails.total // 0' 2>/dev/null)
+          SENT=$(echo "$BODY" | jq -r '.emails.sent // 0' 2>/dev/null)
+          FAILED=$(echo "$BODY" | jq -r '.emails.failed // 0' 2>/dev/null)
+          POLL_ID=$(echo "$BODY" | jq -r '.pollId // "?"' 2>/dev/null)
+          WEEK=$(echo "$BODY" | jq -r '.weekNumber // "?"' 2>/dev/null)
+
+          echo ""
+          echo "══════════════════════════════════════"
+          echo "📧 RAPPORT EMAILS BADMINTON S$WEEK"
+          echo "══════════════════════════════════════"
+          echo "📋 Sondage   : $POLL_ID"
+          echo "👥 Ciblés    : $TOTAL"
+          echo "✅ Envoyés   : $SENT"
+          echo "❌ Échoués   : $FAILED"
+          echo "══════════════════════════════════════"
+
+          echo ""
+          echo "📬 Destinataires :"
+          echo "$BODY" | jq -r '.emails.recipients[]? // empty' 2>/dev/null | while read email; do
+            echo "  ✅ $email"
+          done
+
+          if [ "$FAILED" -gt 0 ]; then
+            echo ""
+            echo "⚠️ Erreurs :"
+            echo "$BODY" | jq -r '.emails.errors[]? | "  ❌ \(.email): \(.error)"' 2>/dev/null
+          fi
+
+          # Alertes GitHub
+          if [ "$SENT" -eq 0 ] && [ "$TOTAL" -gt 0 ]; then
+            echo "::error::🚨 AUCUN email envoyé sur $TOTAL abonnés !"
+            exit 1
+          fi
+
+          if [ "$FAILED" -gt 0 ]; then
+            echo "::warning::⚠️ $FAILED email(s) échoué(s) sur $TOTAL"
+          fi
+
+          echo "::notice::✅ $SENT/$TOTAL emails envoyés avec succès"
+
+          # 📋 Summary GitHub
+          {
+            echo "## 🏸 Sondage Badminton S$WEEK créé"
+            echo ""
+            echo "| Métrique | Valeur |"
+            echo "|----------|--------|"
+            echo "| 📋 Sondage | \`$POLL_ID\` |"
+            echo "| 👥 Abonnés ciblés | $TOTAL |"
+            echo "| ✅ Emails envoyés | $SENT |"
+            echo "| ❌ Emails échoués | $FAILED |"
+            echo ""
+            if [ "$SENT" -gt 0 ]; then
+              echo "### 📬 Destinataires"
+              echo ""
+              echo "$BODY" | jq -r '.emails.recipients[]? // empty' 2>/dev/null | while read email; do
+                echo "- ✅ $email"
+              done
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "✅ Step terminé"
+          exit 0
+
+  # ═══════════════════════════════════════════════════════════
+  # BADMINTON - Vérification groupes (Toutes les 2h)
+  # ═══════════════════════════════════════════════════════════
+  badminton-check-groups:
+    runs-on: ubuntu-latest
+    needs: warmup
+    if: |
+      github.event.schedule == '0 8,10,12,14,16,18,20,22 * * *' ||
+      (github.event.inputs.action == 'check-groups' && (github.event.inputs.sport == 'badminton' || github.event.inputs.sport == 'all')) ||
+      github.event.inputs.action == 'all'
+    steps:
+      - name: 👥 Vérifier groupes Badminton
+        id: check-groups
+        shell: bash
+        run: |
+          echo "👥 Vérification groupes Badminton..."
+          set +e
+
+          RESP=$(curl -sS --connect-timeout 30 --max-time 120 -w "\n%{http_code}" -X POST \
+            "${{ env.API_URL }}/api/cron/badminton/check-groups" \
+            -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" \
+            -H "Content-Type: application/json")
+
+          CODE="$(echo "$RESP" | tail -n1)"
+          BODY="$(echo "$RESP" | sed '$d')"
+
+          echo "📡 HTTP code: $CODE"
+          echo "📦 Réponse brute:"
+          echo "$BODY"
+
+          if [ "$CODE" != "200" ]; then
+            echo "❌ Erreur HTTP $CODE"
+            exit 1
+          fi
+
+          echo "$BODY" | jq '.' 2>/dev/null || echo "⚠️ jq pretty print impossible"
+
+          GROUPS="$(echo "$BODY" | jq -r '.newGroupsCount // .completeGroups // 0' 2>/dev/null)"
+          if [ -z "$GROUPS" ] || ! echo "$GROUPS" | grep -Eq '^[0-9]+$'; then
+            GROUPS="0"
+          fi
+
+          echo "➡️ GROUPS=$GROUPS"
+
+          if [ -n "${GITHUB_OUTPUT:-}" ]; then
+            echo "new_groups=$GROUPS" >> "$GITHUB_OUTPUT"
+          else
+            echo "⚠️ GITHUB_OUTPUT non défini"
+          fi
+
+          if [ "$GROUPS" -gt 0 ]; then
+            echo "::notice::🏸 $GROUPS nouveau(x) groupe(s) Badminton formé(s) !"
+          fi
+
+          echo "✅ Step terminé"
+          exit 0
+
+      - name: 📊 Résumé groupes Badminton
+        if: steps.check-groups.outputs.new_groups != '' && steps.check-groups.outputs.new_groups != '0'
+        shell: bash
+        run: |
+          echo "## 🏸 Groupes Badminton complets" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 👥 Nouveaux groupes: ${{ steps.check-groups.outputs.new_groups }}" >> "$GITHUB_STEP_SUMMARY"
+
+  # ═══════════════════════════════════════════════════════════
+  # BADMINTON - Rappels J-1 (Tous les jours 7h)
+  # ═══════════════════════════════════════════════════════════
+  badminton-reminders:
+    runs-on: ubuntu-latest
+    needs: warmup
+    if: |
+      github.event.schedule == '0 7 * * *' ||
+      (github.event.inputs.action == 'reminders' && (github.event.inputs.sport == 'badminton' || github.event.inputs.sport == 'all')) ||
+      github.event.inputs.action == 'all'
+    steps:
+      - name: 📧 Rappels Badminton J-1
+        shell: bash
+        run: |
+          echo "📧 Envoi rappels Badminton J-1..."
+          set +e
+
+          RESP=$(curl -sS --connect-timeout 30 --max-time 120 -w "\n%{http_code}" -X POST \
+            "${{ env.API_URL }}/api/cron/badminton/send-reminders" \
+            -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" \
+            -H "Content-Type: application/json")
+
+          CODE="$(echo "$RESP" | tail -n1)"
+          BODY="$(echo "$RESP" | sed '$d')"
+
+          echo "📡 HTTP code: $CODE"
+          echo "📦 Réponse brute:"
+          echo "$BODY"
+
+          if [ "$CODE" != "200" ]; then
+            echo "❌ Erreur HTTP $CODE"
+            exit 1
+          fi
+
+          echo "$BODY" | jq '.' 2>/dev/null || echo "⚠️ jq pretty print impossible"
+
+          EMAILS="$(echo "$BODY" | jq -r '.emailsSent // 0' 2>/dev/null)"
+          if [ -z "$EMAILS" ] || ! echo "$EMAILS" | grep -Eq '^[0-9]+$'; then
+            EMAILS="0"
+          fi
+
+          echo "📧 $EMAILS rappel(s) envoyé(s)"
+          exit 0
+
+  # ═══════════════════════════════════════════════════════════
+  # FUTSAL - Création événement (Jeudi) + LOGS EMAILS
   # ═══════════════════════════════════════════════════════════
   futsal-create:
     runs-on: ubuntu-latest
     needs: warmup
     if: |
       github.event.schedule == '0 14 * * 4' ||
-      (github.event.inputs.action == 'create' && github.event.inputs.sport != 'padel') ||
+      (github.event.inputs.action == 'create' && (github.event.inputs.sport == 'futsal' || github.event.inputs.sport == 'all')) ||
       github.event.inputs.action == 'all'
     steps:
       - name: ⚽ Créer événement Futsal
@@ -294,7 +512,81 @@ jobs:
             exit 1
           fi
 
-          echo "$BODY" | jq '.' 2>/dev/null || echo "⚠️ jq pretty print impossible"
+          echo "$BODY" | jq '.' 2>/dev/null || echo "⚠️ jq indisponible"
+
+          # ══════════════════════════════════════════
+          # 📊 Rapport détaillé des emails FUTSAL
+          # ══════════════════════════════════════════
+          ALREADY=$(echo "$BODY" | jq -r '.alreadyExists // false' 2>/dev/null)
+
+          if [ "$ALREADY" = "true" ]; then
+            echo "::notice::ℹ️ Événement déjà existant — aucun email envoyé"
+            exit 0
+          fi
+
+          TOTAL=$(echo "$BODY" | jq -r '.emails.total // 0' 2>/dev/null)
+          SENT=$(echo "$BODY" | jq -r '.emails.sent // 0' 2>/dev/null)
+          FAILED=$(echo "$BODY" | jq -r '.emails.failed // 0' 2>/dev/null)
+          EVENT_ID=$(echo "$BODY" | jq -r '.eventId // "?"' 2>/dev/null)
+          EVENT_DATE=$(echo "$BODY" | jq -r '.date // "?"' 2>/dev/null)
+
+          echo ""
+          echo "══════════════════════════════════════"
+          echo "📧 RAPPORT EMAILS FUTSAL"
+          echo "══════════════════════════════════════"
+          echo "📋 Événement : $EVENT_ID"
+          echo "📅 Date      : $EVENT_DATE"
+          echo "👥 Ciblés    : $TOTAL"
+          echo "✅ Envoyés   : $SENT"
+          echo "❌ Échoués   : $FAILED"
+          echo "══════════════════════════════════════"
+
+          echo ""
+          echo "📬 Destinataires :"
+          echo "$BODY" | jq -r '.emails.recipients[]? // empty' 2>/dev/null | while read email; do
+            echo "  ✅ $email"
+          done
+
+          if [ "$FAILED" -gt 0 ]; then
+            echo ""
+            echo "⚠️ Erreurs :"
+            echo "$BODY" | jq -r '.emails.errors[]? | "  ❌ \(.email): \(.error)"' 2>/dev/null
+          fi
+
+          # Alertes GitHub
+          if [ "$SENT" -eq 0 ] && [ "$TOTAL" -gt 0 ]; then
+            echo "::error::🚨 AUCUN email envoyé sur $TOTAL abonnés !"
+            exit 1
+          fi
+
+          if [ "$FAILED" -gt 0 ]; then
+            echo "::warning::⚠️ $FAILED email(s) échoué(s) sur $TOTAL"
+          fi
+
+          echo "::notice::✅ $SENT/$TOTAL emails envoyés avec succès"
+
+          # 📋 Summary GitHub
+          {
+            echo "## ⚽ Événement Futsal créé"
+            echo ""
+            echo "| Métrique | Valeur |"
+            echo "|----------|--------|"
+            echo "| 📋 Événement | \`$EVENT_ID\` |"
+            echo "| 📅 Date | $EVENT_DATE |"
+            echo "| 👥 Abonnés ciblés | $TOTAL |"
+            echo "| ✅ Emails envoyés | $SENT |"
+            echo "| ❌ Emails échoués | $FAILED |"
+            echo ""
+            if [ "$SENT" -gt 0 ]; then
+              echo "### 📬 Destinataires"
+              echo ""
+              echo "$BODY" | jq -r '.emails.recipients[]? // empty' 2>/dev/null | while read email; do
+                echo "- ✅ $email"
+              done
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "✅ Step terminé"
           exit 0
 
   # ═══════════════════════════════════════════════════════════
@@ -305,7 +597,7 @@ jobs:
     needs: warmup
     if: |
       github.event.schedule == '0 7 * * *' ||
-      (github.event.inputs.action == 'reminders' && github.event.inputs.sport != 'padel') ||
+      (github.event.inputs.action == 'reminders' && (github.event.inputs.sport == 'futsal' || github.event.inputs.sport == 'all')) ||
       github.event.inputs.action == 'all'
     steps:
       - name: 📧 Rappels Futsal
