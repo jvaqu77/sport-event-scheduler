@@ -4,10 +4,11 @@ name: 🏆 Sports Automation
 
 on:
   schedule:
-    - cron: '0 14 * * 4'                      # Jeudi 14h - Créer S+1
+    - cron: '0 14 * * 4'                      # Jeudi 14h UTC - Padel & Badminton
+    - cron: '0 13 * * 3'                      # ✅ Mercredi 13h UTC = 15h Paris - Futsal
     - cron: '0 7 * * *'                       # Tous les jours 7h - Rappels
     - cron: '0 8,10,12,14,16,18,20,22 * * *'  # Toutes les 2h - Check groupes
-    - cron: '0 14 * * 5'                      # ✅ Vendredi 14h - Masquer S
+    - cron: '0 14 * * 5'                      # Vendredi 14h UTC - Masquer S
 
   workflow_dispatch:
     inputs:
@@ -614,13 +615,13 @@ jobs:
           exit 0
 
   # ═══════════════════════════════════════════════════════════
-  # FUTSAL - Création événement (Jeudi 14h) + LOGS EMAILS
+  # FUTSAL - Création événement (Mercredi 15h Paris)
   # ═══════════════════════════════════════════════════════════
   futsal-create:
     runs-on: ubuntu-latest
     needs: warmup
     if: |
-      github.event.schedule == '0 14 * * 4' ||
+      github.event.schedule == '0 13 * * 3' ||
       (github.event.inputs.action == 'create' && (github.event.inputs.sport == 'futsal' || github.event.inputs.sport == 'all')) ||
       github.event.inputs.action == 'all'
     steps:
@@ -656,11 +657,12 @@ jobs:
             exit 0
           fi
 
-          TOTAL=$(echo "$BODY" | jq -r '.emails.total // 0' 2>/dev/null)
-          SENT=$(echo "$BODY" | jq -r '.emails.sent // 0' 2>/dev/null)
+          TOTAL=$(echo "$BODY" | jq -r '.emails.total // .totalSubscribers // 0' 2>/dev/null)
+          SENT=$(echo "$BODY" | jq -r '.emails.sent // .emailsSent // 0' 2>/dev/null)
           FAILED=$(echo "$BODY" | jq -r '.emails.failed // 0' 2>/dev/null)
+
           EVENT_ID=$(echo "$BODY" | jq -r '.eventId // "?"' 2>/dev/null)
-          EVENT_DATE=$(echo "$BODY" | jq -r '.date // "?"' 2>/dev/null)
+          EVENT_DATE=$(echo "$BODY" | jq -r '.eventDate // "?"' 2>/dev/null)
 
           echo ""
           echo "══════════════════════════════════════"
