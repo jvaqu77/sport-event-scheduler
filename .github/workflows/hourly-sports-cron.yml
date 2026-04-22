@@ -2,7 +2,6 @@ name: Hourly Sports System Cron
 
 on:
   schedule:
-    # Toutes les heures
     - cron: '0 * * * *'
   workflow_dispatch:
 
@@ -36,7 +35,9 @@ jobs:
           HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
           BODY=$(echo "$RESPONSE" | sed '$d')
           
-          echo "Status HTTP: $HTTP_CODE"
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+          echo "📡 Status HTTP: $HTTP_CODE"
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
           
           if [ "$HTTP_CODE" -ne "200" ]; then
             echo "❌ Échec génération"
@@ -45,7 +46,26 @@ jobs:
           fi
           
           echo "✅ Génération OK"
-          echo "$BODY"
+          
+          if command -v jq &> /dev/null; then
+            CREATED=$(echo "$BODY" | jq -r '.totalEventsCreated // 0')
+            EMAILS=$(echo "$BODY" | jq -r '.totalEmailsSent // 0')
+            
+            echo ""
+            echo "📊 RÉSUMÉ GÉNÉRATION:"
+            echo "   ✅ Événements créés : $CREATED"
+            echo "   📧 Emails envoyés : $EMAILS"
+            
+            if [ "$EMAILS" -gt "0" ]; then
+              echo ""
+              echo "📬 LISTE DES EMAILS ENVOYÉS:"
+              echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+              echo "$BODY" | jq -r '.sentEmails[]'
+              echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+            fi
+          else
+            echo "$BODY"
+          fi
 
       # ======================================================
       # 2️⃣ Vérification seuil minimum
@@ -64,7 +84,9 @@ jobs:
           HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
           BODY=$(echo "$RESPONSE" | sed '$d')
           
-          echo "Status HTTP: $HTTP_CODE"
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+          echo "📡 Status HTTP: $HTTP_CODE"
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
           
           if [ "$HTTP_CODE" -ne "200" ]; then
             echo "❌ Échec vérification minimum"
@@ -75,6 +97,8 @@ jobs:
           echo "✅ Vérification OK"
           
           if command -v jq &> /dev/null; then
+            echo ""
+            echo "📊 RÉSUMÉ MINIMUM:"
             echo "$BODY" | jq '.'
           else
             echo "$BODY"
