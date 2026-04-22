@@ -1,7 +1,7 @@
 name: Check Minimum Participants
 
 on:
-  schedule:
+  #schedule:
     # Plage large UTC couvrant 8h-20h Paris (été UTC+2 et hiver UTC+1)
     #- cron: '0 6-19 * * *'
   workflow_dispatch:
