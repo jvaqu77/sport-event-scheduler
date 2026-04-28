@@ -1,0 +1,49 @@
+name: Reset Monthly Campaign Quotas
+
+on:
+  schedule:
+    - cron: "0 0 1 * *" # Exécute à minuit le 1er de chaque mois
+  workflow_dispatch: # Permet de déclencher manuellement
+
+jobs:
+  reset-quotas:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 🔄 Réinitialisation des quotas mensuels
+        run: |
+          echo "🚀 Réinitialisation des quotas mensuels..."
+          echo "🕐 Exécution UTC: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+
+          # Appel avec curl
+          RESPONSE=$(curl -s -L -w "\n%{http_code}" -X GET \
+            "${{ secrets.VERCEL_URL }}/api/cron/reset-campaign-quotas" \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            -H "Content-Type: application/json")
+
+          # Extraire le code HTTP
+          HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
+          BODY=$(echo "$RESPONSE" | sed '$d')
+
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+          echo "📡 Status HTTP: $HTTP_CODE"
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+
+          # Afficher la réponse
+          if command -v jq &> /dev/null; then
+            echo "📦 Réponse:"
+            echo "$BODY" | jq '.'
+          else
+            echo "📦 Réponse:"
+            echo "$BODY"
+          fi
+
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+
+          # Vérifier le statut
+          if [ "$HTTP_CODE" -eq "200" ]; then
+            echo "✅ Succès"
+            exit 0
+          else
+            echo "❌ Erreur HTTP $HTTP_CODE"
+            exit 1
+          fi
