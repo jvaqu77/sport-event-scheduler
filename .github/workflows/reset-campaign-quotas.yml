@@ -36,6 +36,7 @@ jobs:
             # Extraire les détails des campagnes et utilisateurs
             CAMPAIGNS=$(echo "$BODY" | jq -r '.campaigns | join(", ")')
             USERS_COUNT=$(echo "$BODY" | jq -r '.count')
+
           echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
             echo "📋 Campagnes ciblées: $CAMPAIGNS"
             echo "👥 Nombre d'utilisateurs concernés: $USERS_COUNT"
@@ -55,3 +56,4 @@ jobs:
             echo "❌ Erreur HTTP $HTTP_CODE"
             exit 1
           fi
+
