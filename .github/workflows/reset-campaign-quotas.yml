@@ -1,59 +1,67 @@
-name: Reset Monthly Campaign Quotas
+name: 🎬 Reset Monthly Campaign Quotas
 
 on:
   schedule:
-    - cron: "0 0 1 * *" # Exécute à minuit le 1er de chaque mois
-  workflow_dispatch: # Permet de déclencher manuellement
+    - cron: "0 0 1 * *"
+  workflow_dispatch:
+
+env:
+  API_URL: ${{ secrets.VERCEL_URL }}
+  AUTH_TOKEN: ${{ secrets.CRON_SECRET }}
 
 jobs:
-  reset-quotas:
+  warmup:
     runs-on: ubuntu-latest
     steps:
-      - name: 🔄 Réinitialisation des quotas mensuels
+      - name: 🏓 Wake up Vercel
         run: |
-          echo "🚀 Réinitialisation des quotas mensuels..."
-          echo "🕐 Exécution UTC: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+          echo "🏓 Réveil Vercel..."
+          curl -s --max-time 120 -o /dev/null -w "HTTP %{http_code}\n" \
+            "${{ env.API_URL }}/api/health" || true
+          sleep 5
+          echo "✅ Serveur prêt"
 
-          # Appel avec curl
-          RESPONSE=$(curl -s -L -w "\n%{http_code}" -X GET \
-            "${{ secrets.VERCEL_URL }}/api/cron/reset-campaign-quotas" \
-            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+  reset-quotas:
+    runs-on: ubuntu-latest
+    needs: warmup
+    steps:
+      - name: 🔄 Réinitialisation quotas cinéma
+        shell: bash
+        run: |
+          echo "🚀 Reset quotas mensuels cinéma"
+          set +e
+
+          RESP=$(curl -sS --connect-timeout 30 --max-time 120 -w "\n%{http_code}" -X GET \
+            "${{ env.API_URL }}/api/cron/reset-campaign-quotas" \
+            -H "Authorization: Bearer ${{ env.AUTH_TOKEN }}" \
             -H "Content-Type: application/json")
 
-          # Extraire le code HTTP
-          HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
-          BODY=$(echo "$RESPONSE" | sed '$d')
+          CODE="$(echo "$RESP" | tail -n1)"
+          BODY="$(echo "$RESP" | sed '$d')"
 
-          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-          echo "📡 Status HTTP: $HTTP_CODE"
-          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+          echo "📡 HTTP code: $CODE"
+          echo "📦 Réponse brute:"
+          echo "$BODY"
 
-          # Afficher la réponse
-          if command -v jq &> /dev/null; then
-            echo "📦 Réponse:"
-            echo "$BODY" | jq '.'
-
-            # Extraire les détails des campagnes et utilisateurs
-            CAMPAIGNS=$(echo "$BODY" | jq -r '.campaigns | join(", ")')
-            USERS_COUNT=$(echo "$BODY" | jq -r '.count')
-
-          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-            echo "📋 Campagnes ciblées: $CAMPAIGNS"
-            echo "👥 Nombre d'utilisateurs concernés: $USERS_COUNT"
-            echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-          else
-            echo "📦 Réponse:"
-            echo "$BODY"
-          fi
-
-          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-
-          # Vérifier le statut
-          if [ "$HTTP_CODE" -eq "200" ]; then
-            echo "✅ Succès"
-            exit 0
-          else
-            echo "❌ Erreur HTTP $HTTP_CODE"
+          if [ "$CODE" != "200" ]; then
+            echo "❌ Erreur HTTP $CODE"
             exit 1
           fi
 
+          echo "$BODY" | jq '.' 2>/dev/null || echo "⚠️ jq indisponible"
+
+          COUNT=$(echo "$BODY" | jq -r '.count // 0' 2>/dev/null)
+          CAMPAIGNS=$(echo "$BODY" | jq -r '.campaigns[]? // empty' 2>/dev/null)
+
+          echo ""
+          echo "══════════════════════════════════════"
+          echo "🎬 RESET QUOTAS CINÉMA"
+          echo "══════════════════════════════════════"
+          echo "👥 Utilisateurs impactés : $COUNT"
+          echo "🎯 Campagnes :"
+          echo "$CAMPAIGNS"
+          echo "══════════════════════════════════════"
+
+          echo "::notice::✅ $COUNT utilisateurs réinitialisés"
+
+          exit 0
