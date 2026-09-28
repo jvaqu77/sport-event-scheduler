@@ -1,0 +1,48 @@
+name: Scheduled mailings
+
+on:
+  schedule:
+    # "30 7" UTC = 08h30 heure de Paris en hiver (UTC+1)
+    # ou 09h30 en été (UTC+2) : le run tombe toujours dans le créneau d'envoi
+    # matinal (8h–10h, heure de Paris), quel que soit le fuseau.
+    # Minute 30 plutôt que 00 : les crons à :00 sont les plus saturés sur GitHub.
+    - cron: '30 7 * * *'
+
+  # Permet de lancer le cron manuellement depuis l'interface GitHub.
+  # Cocher "force" pour envoyer immédiatement tout ce qui est dû,
+  # en ignorant le créneau matinal.
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Ignorer le créneau matinal et envoyer tout ce qui est dû'
+        type: boolean
+        default: false
+
+jobs:
+  trigger-cron:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call API Route
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          BASE_URL="${{ secrets.VERCEL_URL }}"
+          case "$BASE_URL" in http*) ;; *) BASE_URL="https://$BASE_URL" ;; esac
+
+          URL="$BASE_URL/api/cron/scheduled-mailings"
+          if [ "$FORCE" = "true" ]; then
+            URL="$URL?force=1"
+          fi
+
+          HTTP_CODE=$(curl -sS -X POST "$URL" \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            -H "Content-Type: application/json" \
+            -o /tmp/response.json -w "%{http_code}")
+
+          cat /tmp/response.json
+          echo
+
+          if [ "$HTTP_CODE" -ge 400 ]; then
+            echo "::error::La route cron a répondu en $HTTP_CODE"
+            exit 1
+          fi
