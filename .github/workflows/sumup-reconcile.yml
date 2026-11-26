@@ -1,0 +1,74 @@
+name: SumUp payment reconciliation
+
+# Rattrapage des paiements SumUp dont le retour navigateur n'a jamais eu lieu
+# (onglet fermé après paiement). Vérifie auprès de SumUp chaque commande encore
+# « en attente » et la valide si le paiement est confirmé.
+
+on:
+  schedule:
+    # Toutes les 15 minutes : un paiement confirmé est régularisé rapidement,
+    # sans dépendre d'un cron Vercel (limité en nombre et en fréquence).
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: sumup-reconcile
+  cancel-in-progress: false
+
+env:
+  API_URL: ${{ secrets.VERCEL_URL }}
+  AUTH_TOKEN: ${{ secrets.CRON_SECRET }}
+
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 🔎 Vérifier les paiements SumUp en attente
+        shell: bash
+        run: |
+          echo "🚀 Rattrapage des paiements SumUp"
+          echo "🕐 Exécution UTC: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+          set +e
+
+          BASE_URL="$API_URL"
+          case "$BASE_URL" in http*) ;; *) BASE_URL="https://$BASE_URL" ;; esac
+
+          RESP=$(curl -sS --connect-timeout 30 --max-time 180 -w "\n%{http_code}" -X GET \
+            "$BASE_URL/api/cron/reconcile-sumup" \
+            -H "Authorization: Bearer $AUTH_TOKEN" \
+            -H "Content-Type: application/json")
+
+          CODE="$(echo "$RESP" | tail -n1)"
+          BODY="$(echo "$RESP" | sed '$d')"
+
+          echo "📡 HTTP code: $CODE"
+          echo "📦 Réponse brute:"
+          echo "$BODY" | jq '.' 2>/dev/null || echo "$BODY"
+
+          if [ "$CODE" != "200" ]; then
+            echo "::error::La route cron a répondu en $CODE"
+            exit 1
+          fi
+
+          if command -v jq >/dev/null 2>&1; then
+            CHECKED=$(echo "$BODY" | jq -r '.checked // 0')
+            PAID=$(echo "$BODY" | jq -r '.paid | length // 0')
+            FAILED=$(echo "$BODY" | jq -r '.failed | length // 0')
+
+            echo ""
+            echo "══════════════════════════════════════"
+            echo "💳 RATTRAPAGE SUMUP"
+            echo "══════════════════════════════════════"
+            echo "🔎 Commandes vérifiées : $CHECKED"
+            echo "✅ Commandes régularisées : $PAID"
+            echo "❌ Erreurs : $FAILED"
+            echo "══════════════════════════════════════"
+
+            echo "::notice::✅ $CHECKED vérifiée(s), $PAID régularisée(s), $FAILED erreur(s)"
+
+            if [ "$FAILED" -gt 0 ]; then
+              echo "$BODY" | jq -r '.failed[] | "::warning::\(.orderId): \(.error)"'
+            fi
+          fi
+
+          exit 0
